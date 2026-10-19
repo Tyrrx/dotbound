@@ -11,7 +11,9 @@ MSBuildLocator.RegisterDefaults();
 if (args is [_, ..])
     return await Cli.Create().RunAsync(args);
 
-var builder = Host.CreateApplicationBuilder(args);
+// Content root defaults to the cwd, which the config reload watcher scans recursively: in a big repo
+// startup outlasts the MCP client's connect timeout. Nothing here reads files relative to the content root.
+var builder = Host.CreateApplicationBuilder(new HostApplicationBuilderSettings { Args = args, ContentRootPath = AppContext.BaseDirectory });
 // stdout is the MCP protocol channel, so logs go to stderr.
 builder.Logging.AddConsole(o => o.LogToStandardErrorThreshold = LogLevel.Trace);
 builder.Services
