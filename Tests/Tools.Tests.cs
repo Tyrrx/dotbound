@@ -19,8 +19,7 @@ public class ToolTests
     /// <summary>The Dd fixture ships with drift on purpose; tests that need the model-based tools repair it first.</summary>
     internal static async Task Repair(ArchTools t, string root)
     {
-        var billing = Metadata.LoadContexts(root).Single(c => c.Name == "Billing");
-        await t.UpsertContext(billing with { Elements = [.. billing.Elements.Where(e => !e.Symbol.EndsWith(".Gone"))] }, Ct);
+        await t.UpsertContext(new("Billing", Remove: ["Dd.Domain.Billing.Gone"]), Ct);
         var status = await t.SetClassification(
             [new("Dd.Domain.Ordering.OrderManager", "Ordering", ElementKind.DomainService), new("Dd.Domain.Ordering.Stray", "Ordering", ElementKind.DomainService)], Ct);
         Assert.Contains("Model in sync", status);
@@ -109,6 +108,24 @@ public class ToolTests
     }
 
     [Fact]
+    public async Task Upsert_merges_by_key_and_keeps_omitted_fields()
+    {
+        var (t, root) = await Open("Clean");
+        BoundedContext Ordering() => Metadata.LoadContexts(root).Single(c => c.Name == "Ordering");
+        var before = Ordering();
+        await t.UpsertContext(new("Ordering", Relations: [new("Billing", ContextPattern.CustomerSupplier, null)]), Ct);
+        await t.UpsertContext(new("Ordering", Relations: [new("Shipping", ContextPattern.Conformist, null)]), Ct);
+        await t.UpsertContext(new("Ordering", Relations: [new("Billing", ContextPattern.Partnership, null)]), Ct);
+        var after = Ordering();
+        string J(BoundedContext c) => JsonSerializer.Serialize(c, Metadata.Json);
+        Assert.Equal(J(before with { Relations = [new("Billing", ContextPattern.Partnership, null), new("Shipping", ContextPattern.Conformist, null)] }), J(after));
+        await t.UpsertContext(new("Ordering", Remove: ["Billing"]), Ct);
+        Assert.Equal("Shipping", Assert.Single(Ordering().Relations).To);
+        Assert.Contains("Nope", (await Assert.ThrowsAsync<McpException>(() => t.UpsertContext(new("Ordering", Remove: ["Nope"]), Ct))).Message);
+        Assert.Contains("subdomain", (await Assert.ThrowsAsync<McpException>(() => t.UpsertContext(new("Fresh"), Ct))).Message);
+    }
+
+    [Fact]
     public async Task Set_classification_moves_a_type_between_contexts()
     {
         var (t, root) = await Open("Clean");
@@ -188,9 +205,8 @@ public class ToolTests
     {
         var (t, root) = await Open("Dd");
         await Repair(t, root);
-        var ordering = Metadata.LoadContexts(root).Single(c => c.Name == "Ordering");
         var snapshot = File.ReadAllText(Path.Combine(root, Metadata.Dir, "contexts", "Ordering.json"));
-        var result = await t.SimulateChange(new(null, [ordering with { Relations = [new("Billing", ContextPattern.CustomerSupplier, null)] }], null), Ct);
+        var result = await t.SimulateChange(new(null, [new("Ordering", Relations: [new("Billing", ContextPattern.CustomerSupplier, null)])], null), Ct);
         Assert.Contains(result.Resolved, v => v.RuleId == "DDD008");
         Assert.Empty(result.Introduced);
         Assert.True(result.After.DomainDrivenDesign >= result.Before.DomainDrivenDesign);

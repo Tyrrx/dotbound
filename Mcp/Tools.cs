@@ -17,7 +17,7 @@ public sealed record TypeView(string Fqn, string Kind, string Project, string? L
     bool HasId, string[] DependsOn, string? Context, ElementKind? Classification, string File, int Line);
 public sealed record DescribeResult(int Total, int Page, int PageSize, TypeView[] Items);
 public sealed record MetadataBundle(ArchitectureConfig Config, BoundedContext[] Contexts, Adr[] Decisions, int Baselined);
-public sealed record SimulatePatch(ArchitectureConfig? Config, BoundedContext[]? Contexts, ClassificationEntry[]? Classify);
+public sealed record SimulatePatch(ArchitectureConfig? Config, ContextPatch[]? Contexts, ClassificationEntry[]? Classify);
 public sealed record Rename(string From, string To);
 public sealed record SimulateResult(Violation[] Introduced, Violation[] Resolved, Scores Before, Scores After);
 
@@ -155,10 +155,11 @@ public sealed class ArchTools(SolutionSession session)
         return $"Wrote {Metadata.ConfigPath(f.Root)}." + SyncStatus(f);
     }
 
-    [McpServerTool(Name = "upsert_context"), Description("Create or replace one bounded context file. Every referenced type must be a fully qualified source type.")]
-    public async Task<string> UpsertContext(BoundedContext context, CancellationToken ct = default)
+    [McpServerTool(Name = "upsert_context"), Description("Create a bounded context or update one. Scalars you pass replace the stored value. Array entries are added or replaced by key (aggregates by root, elements by symbol, glossary by term, relations by target context, namespaces by value). To delete entries, list their keys in remove. Fields you omit are kept. Every referenced type must be a fully qualified source type.")]
+    public async Task<string> UpsertContext(ContextPatch patch, CancellationToken ct = default)
     {
         var f = await session.CurrentAsync(ct);
+        var context = Guard(() => Metadata.Merge(Metadata.LoadContexts(f.Root).FirstOrDefault(c => c.Name == patch.Name), patch));
         RequireResolved(f, [context]);
         Guard(() => { Metadata.SaveContext(f.Root, context); return 0; });
         return $"Wrote {Metadata.Dir}/contexts/{context.Name}.json." + SyncStatus(f);
@@ -203,9 +204,10 @@ public sealed class ArchTools(SolutionSession session)
     public async Task<SimulateResult> SimulateChange(SimulatePatch patch, CancellationToken ct = default)
     {
         var (f, model) = await session.InSyncAsync(ct);
-        var contexts = model.Contexts.Where(c => patch.Contexts?.All(p => p.Name != c.Name) ?? true).Concat(patch.Contexts ?? []).ToArray();
-        contexts = Guard(() => Metadata.ApplyClassification(contexts, patch.Classify ?? []));
-        RequireResolved(f, patch.Contexts ?? []);
+        var upserts = Guard(() => (patch.Contexts ?? []).Aggregate(model.Contexts.ToDictionary(c => c.Name),
+            (d, p) => { d[p.Name] = Metadata.Merge(d.GetValueOrDefault(p.Name), p); return d; }));
+        RequireResolved(f, [.. upserts.Values.Where(c => patch.Contexts?.Any(p => p.Name == c.Name) == true)]);
+        var contexts = Guard(() => Metadata.ApplyClassification([.. upserts.Values], patch.Classify ?? []));
         var unknown = (patch.Classify ?? []).Select(e => e.Symbol).Where(x => f.Types.All(t => t.Fqn != x)).ToArray();
         if (unknown.Length > 0) throw new McpException("Unknown types: " + string.Join(", ", unknown));
         var after = new Model(patch.Config ?? model.Config, contexts);

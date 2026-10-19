@@ -54,7 +54,7 @@ Schemas: resource `arch://schema`. Rule catalogue: resource `arch://rules`.
 | `describe_types` | Per-type facts, paged |
 | `suggest_classification` | Heuristic role guesses with confidence; writes nothing |
 | `init_metadata`, `get_metadata`, `set_config` | Create, read and change `architecture.json`; `layers[].disabledRules` exempts one layer from a rule (the scaffolded `Tests` layer skips CA006) |
-| `upsert_context`, `set_classification` | Write bounded contexts and type roles (symbols are validated) |
+| `upsert_context`, `set_classification` | Write bounded contexts (patch: entries merged by key, omitted fields kept) and type roles (symbols are validated) |
 | `check_architecture` | Run the rules; returns violation counts per rule and file plus heuristic 0-10 scores (`details: true` with `ruleIds` lists the violations) |
 | `simulate_change` | What-if on metadata only: violations introduced and resolved |
 | `record_decision`, `baseline_violations` | ADRs and baseline |

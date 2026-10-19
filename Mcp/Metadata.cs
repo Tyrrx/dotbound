@@ -29,6 +29,11 @@ public sealed record BoundedContext(
 
 public sealed record Adr(int Id, string Date, string Title, string Status, string Context, string Decision, string Consequences, string[] Alternatives);
 public sealed record Baseline(int SchemaVersion, string[] Fingerprints);
+/// <summary>Upsert input: scalars given replace, arrays are merged by key, Remove deletes entries by key.</summary>
+public sealed record ContextPatch(string Name, Subdomain? Subdomain = null, string? Vision = null, string[]? Namespaces = null,
+    Aggregate[]? Aggregates = null, Element[]? Elements = null, GlossaryTerm[]? Glossary = null, Relation[]? Relations = null,
+    string[]? Remove = null);
+
 public sealed record ClassificationEntry(string Symbol, string Context, ElementKind Kind);
 
 /// <summary>Everything committed under .architecture/ that the rules need.</summary>
@@ -137,6 +142,30 @@ public static class Metadata
 
     public static Layer? LayerOf(ArchitectureConfig c, string project) =>
         c.Layers.FirstOrDefault(l => l.Projects.Any(g => Glob(g, project)));
+
+    /// <summary>Applies a patch to the stored context (null for a new one): entries are replaced or appended by key, Remove drops keys.</summary>
+    public static BoundedContext Merge(BoundedContext? old, ContextPatch p)
+    {
+        var remove = p.Remove ?? [];
+        T[] Upsert<T>(T[]? have, T[]? add, Func<T, string> key)
+        {
+            var result = (have ?? []).Where(x => !remove.Contains(key(x))).ToList();
+            foreach (var x in add ?? [])
+                if (result.FindIndex(y => key(y) == key(x)) is var i and >= 0) result[i] = x;
+                else result.Add(x);
+            return [.. result];
+        }
+        if (old is null && p.Subdomain is null) throw new ArgumentException($"Context '{p.Name}' is new; subdomain is required.");
+        var stale = remove.Where(k => old is null || !old.Namespaces.Contains(k) && !old.Aggregates.Any(a => a.Root == k)
+            && !old.Elements.Any(e => e.Symbol == k) && !old.Glossary.Any(g => g.Term == k) && !old.Relations.Any(r => r.To == k)).ToArray();
+        if (stale.Length > 0) throw new ArgumentException($"Nothing to remove in '{p.Name}' for: " + string.Join(", ", stale));
+        return new(p.Name, p.Subdomain ?? old!.Subdomain, p.Vision ?? old?.Vision,
+            Upsert(old?.Namespaces, p.Namespaces, x => x),
+            Upsert(old?.Aggregates, p.Aggregates, a => a.Root),
+            Upsert(old?.Elements, p.Elements, e => e.Symbol),
+            Upsert(old?.Glossary, p.Glossary, g => g.Term),
+            Upsert(old?.Relations, p.Relations, r => r.To));
+    }
 
     /// <summary>Moves each symbol into its target context's Elements (removing it from other contexts' Elements).</summary>
     public static BoundedContext[] ApplyClassification(BoundedContext[] contexts, IEnumerable<ClassificationEntry> entries)
