@@ -1,0 +1,14 @@
+{
+  "schemaVersion": 1,
+  "solution": "../Shop.slnx",
+  "layers": [
+    { "name": "Domain", "ring": 0, "projects": ["*.Domain"] },
+    { "name": "Application", "ring": 1, "projects": ["*.Application"] },
+    { "name": "Infrastructure", "ring": 2, "projects": ["*.Infrastructure"] }
+  ],
+  "forbiddenNamespaces": {
+    "Domain": ["Microsoft.EntityFrameworkCore*", "Microsoft.AspNetCore*"],
+    "Application": ["Microsoft.EntityFrameworkCore*", "Microsoft.AspNetCore*"]
+  },
+  "disabledRules": []
+}

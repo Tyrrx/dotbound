@@ -1,0 +1,25 @@
+{
+  "name": "Ordering",
+  "subdomain": "Core",
+  "vision": "Customers place orders that the business can fulfil.",
+  "namespaces": ["Clean.Domain.Ordering*"],
+  "aggregates": [
+    {
+      "root": "Clean.Domain.Ordering.Order",
+      "members": [],
+      "invariants": ["An order has at least one line when placed"],
+      "events": ["Clean.Domain.Ordering.OrderPlaced"],
+      "repository": "Clean.Domain.Ordering.IOrderRepository"
+    }
+  ],
+  "elements": [
+    { "symbol": "Clean.Domain.Ordering.Money", "kind": "ValueObject" },
+    { "symbol": "Clean.Application.PlaceOrderHandler", "kind": "UseCase" },
+    { "symbol": "Clean.Application.PlaceOrderRequest", "kind": "Dto" },
+    { "symbol": "Clean.Infrastructure.SqlOrderRepository", "kind": "Adapter" }
+  ],
+  "glossary": [
+    { "term": "Order", "meaning": "A customer's request to buy goods.", "symbols": ["Clean.Domain.Ordering.Order"] }
+  ],
+  "relations": []
+}

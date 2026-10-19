@@ -1,0 +1,6 @@
+<Solution>
+  <Project Path="Clean.Domain/Clean.Domain.csproj" />
+  <Project Path="Clean.Application/Clean.Application.csproj" />
+  <Project Path="Clean.Infrastructure/Clean.Infrastructure.csproj" />
+  <Project Path="Clean.Api/Clean.Api.csproj" />
+</Solution>

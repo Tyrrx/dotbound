@@ -1,0 +1,21 @@
+{
+  "name": "Ordering",
+  "subdomain": "Core",
+  "namespaces": ["Dd.Domain.Ordering*"],
+  "aggregates": [
+    {
+      "root": "Dd.Domain.Ordering.Order",
+      "members": ["Dd.Domain.Ordering.OrderLine"],
+      "invariants": [],
+      "events": ["Dd.Domain.Ordering.OrderPlacing"],
+      "repository": "Dd.Domain.Ordering.IOrderLineRepository"
+    }
+  ],
+  "elements": [
+    { "symbol": "Dd.Domain.Ordering.Money", "kind": "ValueObject" },
+    { "symbol": "Dd.Domain.Ordering.OrderLineRepository", "kind": "Repository" },
+    { "symbol": "Dd.Application.PlaceOrderHandler", "kind": "UseCase" }
+  ],
+  "glossary": [],
+  "relations": []
+}

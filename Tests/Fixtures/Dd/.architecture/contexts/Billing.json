@@ -1,0 +1,14 @@
+{
+  "name": "Billing",
+  "subdomain": "Supporting",
+  "namespaces": ["Dd.Domain.Billing*"],
+  "aggregates": [
+    { "root": "Dd.Domain.Billing.Invoice", "members": [], "invariants": [], "events": [] }
+  ],
+  "elements": [
+    { "symbol": "Dd.Application.IInvoiceRepository", "kind": "Repository" },
+    { "symbol": "Dd.Domain.Billing.Gone", "kind": "Entity" }
+  ],
+  "glossary": [],
+  "relations": []
+}
