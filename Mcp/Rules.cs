@@ -33,7 +33,8 @@ public sealed class Index
     public Index(Facts f, Model m)
     {
         _contexts = m.Contexts;
-        Types = f.Types.ToDictionary(t => t.Fqn, t => t, StringComparer.Ordinal);
+        // ponytail: same FQN in two projects keeps the first; key by (project, fqn) if rules ever need both.
+        Types = f.Types.DistinctBy(t => t.Fqn, StringComparer.Ordinal).ToDictionary(t => t.Fqn, t => t, StringComparer.Ordinal);
         foreach (var c in m.Contexts)
         {
             foreach (var a in c.Aggregates) { Classified.TryAdd(a.Root, (c.Name, ElementKind.AggregateRoot)); Roots.Add(a.Root); }

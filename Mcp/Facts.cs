@@ -136,8 +136,10 @@ public sealed record Facts(
             compilations[NameOf(p)] = comp;
             assemblyToProject[comp.AssemblyName ?? NameOf(p)] = NameOf(p);
 
+            // Source-generator output (e.g. [GeneratedRegex]'s file-local Utilities) is not part of the architecture and repeats per project.
+            var userTrees = (await Task.WhenAll(p.Documents.Select(d => d.GetSyntaxTreeAsync(ct)))).ToHashSet();
             var named = comp.GetSymbolsWithName(_ => true, SymbolFilter.Type, ct).OfType<INamedTypeSymbol>()
-                .Where(t => !t.IsImplicitlyDeclared && t.Locations.Any(l => l.IsInSource)).ToList();
+                .Where(t => !t.IsImplicitlyDeclared && t.Locations.Any(l => l.IsInSource && userTrees.Contains(l.SourceTree))).ToList();
             var top = named.Where(t => t.ContainingType is null).ToList();
             facts.Add(new ProjectFact(NameOf(p),
                 p.ProjectReferences.Select(r => byId.GetValueOrDefault(r.ProjectId)).OfType<string>().Distinct().ToArray(),
