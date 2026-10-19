@@ -11,6 +11,12 @@ dotnet run --project Mcp -- check <solution> [--fail-on info|warning|error] [--i
 dotnet run --project Mcp -- validate <solution>       # model still matches the code? (hooks)
 dotnet test --project Tests                           # xunit v3 on Microsoft Testing Platform
 ```
+Nix (x86_64/aarch64 Linux; the package bundles the .NET SDK, which MSBuild needs at runtime):
+```
+nix run <repo> -- check <solution>                    # or: nix build → ./result/bin/dotnet-architecture-mcp
+claude mcp add dotnet-arch -- nix run <repo>
+nix build .#default.fetch-deps && ./result deps.json  # regenerate deps.json after changing NuGet packages
+```
 Exit codes: 0 clean, 1 a non-baselined violation reaches `--fail-on` (default `error`), 2 no `.architecture/architecture.json`, 3 model out of sync.
 
 ## Model consistency
