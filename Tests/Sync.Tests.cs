@@ -16,11 +16,11 @@ public class SyncTests
     public async Task Code_edits_are_seen_without_reloading()
     {
         var (t, root) = await ToolTests.Open("Clean");
-        Assert.Empty((await t.CheckArchitecture(ct: Ct)).Violations);
+        Assert.Empty((await t.CheckArchitecture(details: true, ct: Ct)).Violations);
         // Money becomes a mutable class: DDD003 must appear on the very next call
         Edit(root, "Clean.Domain/Ordering.cs", s => s.Replace("public record Money(decimal Amount, string Currency);",
             "public class Money { public decimal Amount { get; set; } public string Currency { get; set; } = \"\"; }"));
-        Assert.Contains((await t.CheckArchitecture(ct: Ct)).Violations, v => v.RuleId == "DDD003");
+        Assert.Contains((await t.CheckArchitecture(details: true, ct: Ct)).Violations, v => v.RuleId == "DDD003");
     }
 
     [Fact]
@@ -41,7 +41,7 @@ public class SyncTests
         var fix = Assert.Single((await t.ValidateModel(Ct)).Fixes);
         Assert.Equal(("rename_symbols", 0.9), (fix.Tool, fix.Candidates[0].Confidence));
         Assert.Contains("Model in sync", await t.RenameSymbols([new("Clean.Domain.Ordering.Money", "Clean.Domain.Pricing.Money")], Ct));
-        Assert.Empty((await t.CheckArchitecture(ct: Ct)).Violations);
+        Assert.Empty((await t.CheckArchitecture(details: true, ct: Ct)).Violations);
     }
 
     [Fact]

@@ -63,6 +63,18 @@ public class RuleTests
     }
 
     [Fact]
+    public async Task Layer_disabled_rules_exempt_only_that_layer()
+    {
+        var (f, m) = await Fixture.Load("Dd");
+        var hit = Rules.Check(f, m, ["CA006"]);
+        var layer = Metadata.LayerOf(m.Config, hit.First().Project!)!;
+        var exempt = m with { Config = m.Config with { Layers = [.. m.Config.Layers.Select(l => l.Name == layer.Name ? l with { DisabledRules = ["CA006"] } : l)] } };
+        var left = Rules.Check(f, exempt, ["CA006"]);
+        Assert.DoesNotContain(left, v => Metadata.LayerOf(m.Config, v.Project!)?.Name == layer.Name);
+        Assert.Equal(hit.Count(v => Metadata.LayerOf(m.Config, v.Project!)?.Name != layer.Name), left.Count);
+    }
+
+    [Fact]
     public async Task Disabled_rules_produce_nothing()
     {
         var (f, m) = await Fixture.Load("Shop");

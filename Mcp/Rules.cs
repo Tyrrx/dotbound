@@ -2,7 +2,8 @@ using System.Text.RegularExpressions;
 
 public enum Severity { Info, Warning, Error }
 
-public sealed record Violation(string RuleId, Severity Severity, string? File, int? Line, string Symbol, string Message, string FixHint);
+/// <param name="Project">The project whose code breaks the rule; decides which layer's disabledRules apply.</param>
+public sealed record Violation(string RuleId, Severity Severity, string? File, int? Line, string Symbol, string Message, string FixHint, string? Project = null);
 public sealed record Scores(int CleanArchitecture, int DomainDrivenDesign, string[] FailedRows);
 public sealed record RuleInfo(string Id, string Source, string Check);
 
@@ -97,7 +98,8 @@ public static class Rules
             .. DDD001(f, m, ix), .. DDD002(ix), .. DDD003(ix), .. DDD004(ix), .. DDD005(ix), .. DDD006(m.Config, ix),
             .. DDD007(m.Config, ix), .. DDD008(f, m, ix), .. Drift(f, m, ix),
         ];
-        return [.. all.Where(v => !m.Config.DisabledRules.Contains(v.RuleId) && (only is null || only.Contains(v.RuleId)))];
+        bool Exempt(Violation v) => v.Project is { } p && Metadata.LayerOf(m.Config, p)?.DisabledRules?.Contains(v.RuleId) == true;
+        return [.. all.Where(v => !m.Config.DisabledRules.Contains(v.RuleId) && !Exempt(v) && (only is null || only.Contains(v.RuleId)))];
     }
 
     public static readonly string[] DriftRules = ["META001", "META002", "META003"];
@@ -108,7 +110,7 @@ public static class Rules
 
     static IEnumerable<Violation> Drift(Facts f, Model m, Index ix) => [.. META001(f, m), .. META002(m, ix), .. META003(f, m.Config)];
 
-    static Violation At(string rule, Severity s, TypeFact t, string msg, string fix) => new(rule, s, t.File, t.Line, t.Fqn, msg, fix);
+    static Violation At(string rule, Severity s, TypeFact t, string msg, string fix) => new(rule, s, t.File, t.Line, t.Fqn, msg, fix, t.Project);
     static string? LayerName(ArchitectureConfig c, string project) => Metadata.LayerOf(c, project)?.Name;
 
     // Dependency Rule: source dependencies point inward (lower ring = more inner).
@@ -122,7 +124,7 @@ public static class Rules
             var use = f.Refs.FirstOrDefault(r => r.FromProject == p.Name && r.ToProject == to);
             yield return new("CA001", Severity.Error, use?.File, use?.Line, p.Name,
                 $"{p.Name} ({from.Name}) depends on {to} ({target.Name}), which is an outer layer.",
-                "Invert the dependency: define an interface in the inner layer and implement it in the outer one.");
+                "Invert the dependency: define an interface in the inner layer and implement it in the outer one.", p.Name);
         }
     }
 
@@ -136,7 +138,7 @@ public static class Rules
                 || !banned.Any(g => Metadata.Glob(g, r.ToNs))) continue;
             yield return new("CA002", Severity.Error, r.File, r.Line, r.FromProject,
                 $"{layer.Name} code uses framework namespace {r.ToNs}.",
-                "Wrap the framework behind an interface owned by the inner layer; keep the framework in Infrastructure/Presentation.");
+                "Wrap the framework behind an interface owned by the inner layer; keep the framework in Infrastructure/Presentation.", r.FromProject);
         }
     }
 
@@ -172,7 +174,7 @@ public static class Rules
             if (i[to] > i[p.Name] + 1e-9)
                 yield return new("CA004", Severity.Warning, null, null, $"{p.Name} -> {to}",
                     $"{p.Name} (I={i[p.Name]:0.##}) depends on the less stable {to} (I={i[to]:0.##}).",
-                    "Depend on an abstraction owned by the more stable side, or move the volatile code out of the dependency.");
+                    "Depend on an abstraction owned by the more stable side, or move the volatile code out of the dependency.", p.Name);
     }
 
     // Data crossing boundaries: use cases speak DTOs, not framework/persistence types.
@@ -197,7 +199,7 @@ public static class Rules
                 || LayerName(c, n.FromProject) == "Infrastructure") continue;
             yield return new("CA006", Severity.Warning, n.File, n.Line, n.FromType,
                 $"{n.FromType} instantiates Infrastructure type {n.ToType} outside the composition root ({c.CompositionRoot}).",
-                "Depend on an interface and let the composition root construct the implementation.");
+                "Depend on an interface and let the composition root construct the implementation.", n.FromProject);
         }
     }
 
@@ -286,17 +288,18 @@ public static class Rules
                 || !seen.Add((r.FromType, to))) continue;
             var fromCtx = m.Contexts.First(c => c.Name == from);
             var toCtx = m.Contexts.First(c => c.Name == to);
+            var project = ix.Types.GetValueOrDefault(r.FromType)?.Project;
             var rel = fromCtx.Relations.FirstOrDefault(x => x.To == to)
                 ?? toCtx.Relations.FirstOrDefault(x => x.To == from && x.Pattern is ContextPattern.Partnership or ContextPattern.SharedKernel);
             if (rel is null)
                 yield return new("DDD008", Severity.Warning, r.File, r.Line, r.FromType,
                     $"{r.FromType} ({from}) references {r.ToType} ({to}) but {from} declares no relation to {to}.",
-                    $"Declare the relation in contexts/{from}.json (and an ACL if {to}'s model must not leak in).");
+                    $"Declare the relation in contexts/{from}.json (and an ACL if {to}'s model must not leak in).", project);
             else if (rel.Via is { } via && ix.Types.TryGetValue(via, out var acl)
                      && !(ix.Types.TryGetValue(r.FromType, out var ft) && ft.Namespace == acl.Namespace))
                 yield return new("DDD008", Severity.Warning, r.File, r.Line, r.FromType,
                     $"{r.FromType} ({from}) uses {r.ToType} ({to}) directly instead of through {via}.",
-                    "Route the access through the declared anti-corruption layer.");
+                    "Route the access through the declared anti-corruption layer.", project);
         }
     }
 
@@ -363,16 +366,20 @@ public static class Rules
     }
 }
 
-public sealed record CheckResult(int Count, Violation[] Violations, int Baselined, Scores Scores);
+public sealed record ViolationGroup(string RuleId, Severity Severity, string? File, int Count);
+public sealed record CheckResult(int Count, ViolationGroup[] Groups, Violation[] Violations, int Baselined, Scores Scores);
 
 public static class Checker
 {
-    public static CheckResult Run(Facts f, Model m, HashSet<string> baseline, string[]? only = null, bool includeBaselined = false)
+    /// <summary>Groups always; the individual violations only with details, since a large solution produces hundreds of KB.</summary>
+    public static CheckResult Run(Facts f, Model m, HashSet<string> baseline, string[]? only = null, bool includeBaselined = false, bool details = false)
     {
         var all = Rules.Check(f, m);
         var shown = all.Where(v => only is null || only.Contains(v.RuleId)).ToList();
         var fresh = shown.Where(v => !baseline.Contains(Metadata.Fingerprint(v))).ToList();
         var list = includeBaselined ? shown : fresh;
-        return new(list.Count, [.. list], shown.Count - fresh.Count, Rules.Score(f, m, all));
+        var groups = list.GroupBy(v => (v.RuleId, v.Severity, v.File)).Select(g => new ViolationGroup(g.Key.RuleId, g.Key.Severity, g.Key.File, g.Count()))
+            .OrderByDescending(g => g.Count).ThenBy(g => g.RuleId).ToArray();
+        return new(list.Count, groups, details ? [.. list] : [], shown.Count - fresh.Count, Rules.Score(f, m, all));
     }
 }

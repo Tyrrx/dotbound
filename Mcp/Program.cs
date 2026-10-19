@@ -20,6 +20,7 @@ builder.Services
     .AddSingleton<SolutionSession>()
     .AddMcpServer(o => o.ServerInstructions = ArchPrompts.Instructions)
     .WithStdioServerTransport()
+    .WithRequestFilters(f => f.AddCallToolFilter(ArchTools.ReportErrors))
     .WithToolsFromAssembly(serializerOptions: Metadata.Json)
     .WithResourcesFromAssembly()
     .WithPromptsFromAssembly(serializerOptions: Metadata.Json);

@@ -3,7 +3,8 @@ using System.Text.Json.Serialization;
 using System.Text.Json.Serialization.Metadata;
 using System.Text.RegularExpressions;
 
-public sealed record Layer(string Name, int Ring, string[] Projects);
+/// <param name="DisabledRules">Rules not reported for code in this layer (e.g. CA006 for tests). Drift rules cannot be disabled per layer.</param>
+public sealed record Layer(string Name, int Ring, string[] Projects, string[]? DisabledRules = null);
 
 public sealed record ArchitectureConfig(
     int SchemaVersion,
@@ -82,6 +83,7 @@ public static class Metadata
             new("Application", 1, ["*.Application"]),
             new("Infrastructure", 2, ["*.Infrastructure"]),
             new("Presentation", 2, ["*.Api", "*.Web", "*.UI", "*.Presentation"]),
+            new("Tests", 3, ["*.Tests", "*.Test", "*.Specs"], ["CA006"]),
         };
         string[] forbidden = ["Microsoft.EntityFrameworkCore*", "Microsoft.AspNetCore*"];
         var cfg = new ArchitectureConfig(
@@ -100,6 +102,11 @@ public static class Metadata
         if (cfg.SchemaVersion != 1) throw new ArgumentException("schemaVersion must be 1.");
         if (cfg.Layers.Length == 0 || cfg.Layers.Select(l => l.Name).Distinct().Count() != cfg.Layers.Length)
             throw new ArgumentException("Layers must be non-empty with unique names.");
+        var known = Rules.Catalogue.Select(r => r.Id).ToHashSet();
+        var unknown = cfg.DisabledRules.Concat(cfg.Layers.SelectMany(l => l.DisabledRules ?? [])).Where(r => !known.Contains(r)).Distinct().ToArray();
+        if (unknown.Length > 0) throw new ArgumentException("Unknown rule ids (see arch://rules): " + string.Join(", ", unknown));
+        if (cfg.Layers.FirstOrDefault(l => l.DisabledRules?.Any(Rules.DriftRules.Contains) == true) is { } bad)
+            throw new ArgumentException($"Layer {bad.Name} disables a drift rule; repair the model instead.");
         Write(ConfigPath(root), cfg);
     }
 

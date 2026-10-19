@@ -1,5 +1,7 @@
 using System.Text.Json;
 using ModelContextProtocol;
+using ModelContextProtocol.Client;
+using ModelContextProtocol.Protocol;
 using Xunit;
 
 public class ToolTests
@@ -32,11 +34,52 @@ public class ToolTests
     }
 
     [Fact]
+    public async Task Unexpected_tool_errors_reach_the_client_with_their_message()
+    {
+        // the real server over stdio: the SDK alone would answer a non-McpException with a bare "An error occurred."
+        var stderr = new System.Collections.Concurrent.ConcurrentQueue<string>();
+        var transport = new StdioClientTransport(new()
+        {
+            Command = "dotnet", Arguments = [typeof(ArchTools).Assembly.Location], StandardErrorLines = stderr.Enqueue,
+        });
+        await using var client = await McpClient.CreateAsync(transport, cancellationToken: Ct);
+        var result = await client.CallToolAsync("load_solution", new Dictionary<string, object?> { ["path"] = "/nonexistent/x.slnx" }, cancellationToken: Ct);
+        Assert.True(result.IsError);
+        Assert.Contains("x.slnx", Assert.IsType<TextContentBlock>(Assert.Single(result.Content)).Text);
+        Assert.Contains(stderr, l => l.Contains("Tool load_solution failed"));
+    }
+
+    [Fact]
+    public async Task Check_defaults_to_counts_and_lists_violations_on_request()
+    {
+        var (t, root) = await Open("Dd");
+        await Repair(t, root);
+        var summary = await t.CheckArchitecture(ct: Ct);
+        Assert.Empty(summary.Violations);
+        Assert.Equal(summary.Count, summary.Groups.Sum(g => g.Count));
+        var ca006 = await t.CheckArchitecture(["CA006"], details: true, ct: Ct);
+        Assert.Equal(summary.Groups.Where(g => g.RuleId == "CA006").Sum(g => g.Count), ca006.Violations.Length);
+    }
+
+    [Fact]
+    public async Task Set_config_rejects_unknown_or_drift_rules_per_layer()
+    {
+        var (t, root) = await Open("Clean");
+        var cfg = Metadata.Load(root)!;
+        Layer[] With(string rule) => [.. cfg.Layers.Select((l, i) => i == 0 ? l with { DisabledRules = [rule] } : l)];
+        Assert.Contains("CA06", (await Assert.ThrowsAsync<McpException>(() => t.SetConfig(cfg with { Layers = With("CA06") }, Ct))).Message);
+        await Assert.ThrowsAsync<McpException>(() => t.SetConfig(cfg with { Layers = With("META002") }, Ct));
+        await t.SetConfig(cfg with { Layers = With("CA006") }, Ct);
+        Assert.Equal(["CA006"], Metadata.Load(root)!.Layers[0].DisabledRules!);
+    }
+
+    [Fact]
     public async Task Init_scaffolds_once_and_never_overwrites()
     {
         var (t, root) = await Open("Clean", metadata: false);
         Assert.Contains("Created", await t.InitMetadata(Ct));
         Assert.Equal("Clean.Api", Metadata.Load(root)!.CompositionRoot);
+        Assert.Equal(["CA006"], Metadata.Load(root)!.Layers.Single(l => l.Name == "Tests").DisabledRules!);
         File.WriteAllText(Metadata.ConfigPath(root), File.ReadAllText(Metadata.ConfigPath(root)) + " ");
         Assert.Contains("already exists", await t.InitMetadata(Ct));
         Assert.EndsWith(" ", File.ReadAllText(Metadata.ConfigPath(root)));
@@ -62,7 +105,7 @@ public class ToolTests
         Assert.Contains("Model in sync", await t.SetClassification([.. suggestions.Select(s => new ClassificationEntry(s.Symbol, "Ordering", s.Kind!.Value))], Ct));
         Assert.Empty(await t.SuggestClassification(ct: Ct));
         Assert.Equal(7, Metadata.LoadContexts(root).Single().Elements.Length);
-        Assert.Equal(0, (await t.CheckArchitecture(ct: Ct)).Violations.Count(v => v.Severity == Severity.Error));
+        Assert.Equal(0, (await t.CheckArchitecture(details: true, ct: Ct)).Violations.Count(v => v.Severity == Severity.Error));
     }
 
     [Fact]
@@ -124,7 +167,7 @@ public class ToolTests
 
         // a violation created after baselining is not covered by it
         await t.SetClassification([new("Dd.Domain.Ordering.Stray", "Ordering", ElementKind.ValueObject)], Ct);
-        Assert.Contains((await t.CheckArchitecture(ct: Ct)).Violations, v => v.RuleId == "DDD003" && v.Symbol == "Dd.Domain.Ordering.Stray");
+        Assert.Contains((await t.CheckArchitecture(details: true, ct: Ct)).Violations, v => v.RuleId == "DDD003" && v.Symbol == "Dd.Domain.Ordering.Stray");
     }
 
     [Fact]
@@ -137,7 +180,7 @@ public class ToolTests
         var kept = Metadata.LoadBaseline(root);
         Assert.Contains(kept, x => x.StartsWith("CA001|"));
         Assert.Contains(kept, x => x.StartsWith("CA002|"));
-        Assert.DoesNotContain((await t.CheckArchitecture(ct: Ct)).Violations, v => v.RuleId is "CA001" or "CA002");
+        Assert.DoesNotContain((await t.CheckArchitecture(details: true, ct: Ct)).Violations, v => v.RuleId is "CA001" or "CA002");
     }
 
     [Fact]

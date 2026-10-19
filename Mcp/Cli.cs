@@ -71,7 +71,7 @@ public sealed class CheckCommand : AsyncCommand<CheckSettings>
     {
         var (facts, model, exit) = await Cli.LoadAsync(s.Solution, ct);
         if (exit is { } code) return code;
-        var result = Checker.Run(facts, model!, Metadata.LoadBaseline(facts.Root), includeBaselined: s.IncludeBaselined);
+        var result = Checker.Run(facts, model!, Metadata.LoadBaseline(facts.Root), includeBaselined: s.IncludeBaselined, details: true);
         if (result.Count > 0)
         {
             var table = new Table().AddColumns("Rule", "Severity", "Location", "Message");

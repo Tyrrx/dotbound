@@ -3,7 +3,10 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.Json.Schema;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using ModelContextProtocol;
+using ModelContextProtocol.Protocol;
 using ModelContextProtocol.Server;
 
 public sealed record LoadResult(string Solution, string[] Projects, bool HasMetadata, string[] LoadDiagnostics);
@@ -26,6 +29,21 @@ public sealed class ArchTools(SolutionSession session)
         try { return f(); }
         catch (ArgumentException e) { throw new McpException(e.Message); }
     }
+
+    /// <summary>
+    /// Call-tool filter: the SDK turns unexpected exceptions into a bare "An error occurred."; log them to stderr and
+    /// return the message instead. McpException passes through, it already carries the text meant for the agent.
+    /// </summary>
+    public static McpRequestHandler<CallToolRequestParams, CallToolResult> ReportErrors(McpRequestHandler<CallToolRequestParams, CallToolResult> next) =>
+        async (ctx, ct) =>
+        {
+            try { return await next(ctx, ct); }
+            catch (Exception e) when (e is not McpException and not OperationCanceledException)
+            {
+                ctx.Services?.GetService<ILogger<ArchTools>>()?.LogError(e, "Tool {Tool} failed", ctx.Params?.Name);
+                return new() { IsError = true, Content = [new TextContentBlock { Text = $"{ctx.Params?.Name} failed: {e.GetType().Name}: {e.Message}" }] };
+            }
+        };
 
     static void RequireResolved(Facts f, IEnumerable<BoundedContext> contexts)
     {
@@ -129,7 +147,7 @@ public sealed class ArchTools(SolutionSession session)
         };
     }
 
-    [McpServerTool(Name = "set_config"), Description("Replace architecture.json (layers, composition root, forbidden namespaces per layer, disabled rules). Read it with get_metadata('layers') first.")]
+    [McpServerTool(Name = "set_config"), Description("Replace architecture.json (layers, composition root, forbidden namespaces per layer, disabled rules globally or per layer via layers[].disabledRules, e.g. CA006 for a Tests layer). Read it with get_metadata('layers') first.")]
     public async Task<string> SetConfig(ArchitectureConfig config, CancellationToken ct = default)
     {
         var f = await session.CurrentAsync(ct);
@@ -173,11 +191,12 @@ public sealed class ArchTools(SolutionSession session)
         return $"Renamed {renames.Length} symbol(s)." + SyncStatus(f);
     }
 
-    [McpServerTool(Name = "check_architecture", ReadOnly = true), Description("Run the rule catalogue (see resource arch://rules) against the model; returns violations and heuristic 0-10 scores. Refuses while the model is out of sync.")]
-    public async Task<CheckResult> CheckArchitecture([Description("Restrict to these rule ids")] string[]? ruleIds = null, bool includeBaselined = false, CancellationToken ct = default)
+    [McpServerTool(Name = "check_architecture", ReadOnly = true), Description("Run the rule catalogue (see resource arch://rules) against the model; returns violation counts per rule and file plus heuristic 0-10 scores. Drill down with ruleIds and details=true. Refuses while the model is out of sync.")]
+    public async Task<CheckResult> CheckArchitecture([Description("Restrict to these rule ids")] string[]? ruleIds = null, bool includeBaselined = false,
+        [Description("Also list every violation (message, line, fix hint); combine with ruleIds to keep it small")] bool details = false, CancellationToken ct = default)
     {
         var (f, m) = await session.InSyncAsync(ct);
-        return Checker.Run(f, m, Metadata.LoadBaseline(f.Root), ruleIds, includeBaselined);
+        return Checker.Run(f, m, Metadata.LoadBaseline(f.Root), ruleIds, includeBaselined, details);
     }
 
     [McpServerTool(Name = "simulate_change", ReadOnly = true), Description("What-if on the model: apply a patch (config, context upserts, classifications) in memory and report violations introduced and resolved. For code changes, edit the code and call validate_model then check_architecture.")]
@@ -249,7 +268,8 @@ public static class ArchPrompts
         Review the architecture of {solution}.
         1. load_solution; stop and report if loadDiagnostics is non-empty.
         2. If get_metadata fails, run init_metadata, then review layers and compositionRoot with the user and fix them via set_config.
-        3. check_architecture. Group violations by rule, explain each failing row in scores.failedRows in plain language, and cite the fixHint.
+        3. check_architecture for the overview (counts per rule and file), then check_architecture(ruleIds, details: true) for each rule worth explaining.
+           Explain each failing row in scores.failedRows in plain language and cite the fixHint.
         4. Propose the three changes with the best payoff. Do not edit code or metadata without confirmation.
         """;
 
@@ -265,7 +285,7 @@ public static class ArchPrompts
     [McpServerPrompt(Name = "evolve"), Description("Fix a violation or change the architecture deliberately.")]
     public static string Evolve([Description("Rule id or goal, e.g. CA001")] string goal) => $"""
         Work towards: {goal}.
-        1. check_architecture and pick the violations that matter.
+        1. check_architecture, then check_architecture(ruleIds, details: true) for the rules involved; pick the violations that matter.
         2. simulate_change for any model change (layers, contexts, relations) and read what it introduces or resolves.
         3. Refactor the code with your refactoring tools.
         4. validate_model. Repair every drift item with rename_symbols, set_classification, upsert_context or set_config until the model is in sync.
