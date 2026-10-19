@@ -7,7 +7,8 @@ using Spectre.Console.Cli;
 // Must run before any Microsoft.CodeAnalysis.Workspaces type is touched.
 MSBuildLocator.RegisterDefaults();
 
-if (args is ["check", ..])
+// any argument means CLI (check, validate, --help); no arguments starts the MCP stdio server
+if (args is [_, ..])
     return await Cli.Create().RunAsync(args);
 
 var builder = Host.CreateApplicationBuilder(args);
@@ -15,7 +16,7 @@ var builder = Host.CreateApplicationBuilder(args);
 builder.Logging.AddConsole(o => o.LogToStandardErrorThreshold = LogLevel.Trace);
 builder.Services
     .AddSingleton<SolutionSession>()
-    .AddMcpServer()
+    .AddMcpServer(o => o.ServerInstructions = ArchPrompts.Instructions)
     .WithStdioServerTransport()
     .WithToolsFromAssembly(serializerOptions: Metadata.Json)
     .WithResourcesFromAssembly()

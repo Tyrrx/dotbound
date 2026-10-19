@@ -102,14 +102,21 @@ public sealed record Facts(
     }
 
     // ponytail: multi-targeted projects load once per TFM; we keep the first.
+    /// <summary>One-shot load (CLI). The MCP session keeps its workspace open instead, see <see cref="SolutionSession"/>.</summary>
     public static async Task<Facts> LoadAsync(string solutionPath, CancellationToken ct = default)
     {
-        solutionPath = Path.GetFullPath(solutionPath);
-        var root = Path.GetDirectoryName(solutionPath)!;
-        var diags = new List<string>();
         using var ws = MSBuildWorkspace.Create();
+        var diags = new List<string>();
         ws.RegisterWorkspaceFailedHandler(e => diags.Add($"{e.Diagnostic.Kind}: {e.Diagnostic.Message}"));
-        var sln = await ws.OpenSolutionAsync(solutionPath, cancellationToken: ct);
+        var sln = await ws.OpenSolutionAsync(Path.GetFullPath(solutionPath), cancellationToken: ct);
+        return await FromSolutionAsync(sln, diags, ct);
+    }
+
+    public static async Task<Facts> FromSolutionAsync(Solution sln, IEnumerable<string> loadDiagnostics, CancellationToken ct = default)
+    {
+        var solutionPath = sln.FilePath!;
+        var root = Path.GetDirectoryName(solutionPath)!;
+        var diags = loadDiagnostics.ToList();
 
         var projects = sln.Projects.GroupBy(p => p.FilePath).Select(g => g.First()).ToList();
         string NameOf(Project p) => Path.GetFileNameWithoutExtension(p.FilePath)!;

@@ -1,22 +1,33 @@
 using System.Text.Json;
 using ModelContextProtocol;
-using Spectre.Console.Cli;
 using Xunit;
 
 public class ToolTests
 {
-    static async Task<(ArchTools Tools, string Root)> Open(string fixture, bool metadata = true)
+    static CancellationToken Ct => TestContext.Current.CancellationToken;
+
+    internal static async Task<(ArchTools Tools, string Root)> Open(string fixture, bool metadata = true)
     {
         var sln = Fixture.Copy(fixture, metadata);
         var tools = new ArchTools(new SolutionSession());
-        await tools.LoadSolution(sln, TestContext.Current.CancellationToken);
+        await tools.LoadSolution(sln, Ct);
         return (tools, Path.GetDirectoryName(sln)!);
+    }
+
+    /// <summary>The Dd fixture ships with drift on purpose; tests that need the model-based tools repair it first.</summary>
+    internal static async Task Repair(ArchTools t, string root)
+    {
+        var billing = Metadata.LoadContexts(root).Single(c => c.Name == "Billing");
+        await t.UpsertContext(billing with { Elements = [.. billing.Elements.Where(e => !e.Symbol.EndsWith(".Gone"))] }, Ct);
+        var status = await t.SetClassification(
+            [new("Dd.Domain.Ordering.OrderManager", "Ordering", ElementKind.DomainService), new("Dd.Domain.Ordering.Stray", "Ordering", ElementKind.DomainService)], Ct);
+        Assert.Contains("Model in sync", status);
     }
 
     [Fact]
     public async Task Tools_fail_clearly_before_load()
     {
-        var e = await Assert.ThrowsAsync<McpException>(() => Task.FromResult(new ArchTools(new SolutionSession()).CheckArchitecture()));
+        var e = await Assert.ThrowsAsync<McpException>(() => new ArchTools(new SolutionSession()).CheckArchitecture(ct: Ct));
         Assert.Contains("load_solution", e.Message);
     }
 
@@ -24,11 +35,10 @@ public class ToolTests
     public async Task Init_scaffolds_once_and_never_overwrites()
     {
         var (t, root) = await Open("Clean", metadata: false);
-        Assert.Contains("Created", t.InitMetadata());
-        var cfg = Metadata.Load(root)!;
-        Assert.Equal("Clean.Api", cfg.CompositionRoot);
+        Assert.Contains("Created", await t.InitMetadata(Ct));
+        Assert.Equal("Clean.Api", Metadata.Load(root)!.CompositionRoot);
         File.WriteAllText(Metadata.ConfigPath(root), File.ReadAllText(Metadata.ConfigPath(root)) + " ");
-        Assert.Contains("already exists", t.InitMetadata());
+        Assert.Contains("already exists", await t.InitMetadata(Ct));
         Assert.EndsWith(" ", File.ReadAllText(Metadata.ConfigPath(root)));
     }
 
@@ -36,8 +46,8 @@ public class ToolTests
     public async Task Classification_flow_suggest_then_set_then_check()
     {
         var (t, root) = await Open("Clean", metadata: false);
-        t.InitMetadata();
-        var suggestions = t.SuggestClassification();
+        await t.InitMetadata(Ct);
+        var suggestions = await t.SuggestClassification(ct: Ct);
         ElementKind? KindOf(string s) => suggestions.FirstOrDefault(x => x.Symbol == s)?.Kind;
         Assert.Equal(ElementKind.AggregateRoot, KindOf("Clean.Domain.Ordering.Order"));
         Assert.Equal(ElementKind.Repository, KindOf("Clean.Domain.Ordering.IOrderRepository"));
@@ -47,19 +57,20 @@ public class ToolTests
         Assert.Equal(ElementKind.Dto, KindOf("Clean.Application.PlaceOrderRequest"));
         Assert.Equal(ElementKind.Repository, KindOf("Clean.Infrastructure.SqlOrderRepository"));   // implementations are repositories too; DDD006 checks where they live
 
-        t.UpsertContext(new("Ordering", Subdomain.Core, null, ["Clean.Domain.Ordering*"], [], [], [], []));
-        t.SetClassification([.. suggestions.Select(s => new ClassificationEntry(s.Symbol, "Ordering", s.Kind!.Value))]);
-        Assert.Empty(t.SuggestClassification());
+        // once a context exists, the unclassified domain types are drift until classified
+        Assert.Contains("drift item(s) left", await t.UpsertContext(new("Ordering", Subdomain.Core, null, ["Clean.Domain.Ordering*"], [], [], [], []), Ct));
+        Assert.Contains("Model in sync", await t.SetClassification([.. suggestions.Select(s => new ClassificationEntry(s.Symbol, "Ordering", s.Kind!.Value))], Ct));
+        Assert.Empty(await t.SuggestClassification(ct: Ct));
         Assert.Equal(7, Metadata.LoadContexts(root).Single().Elements.Length);
-        Assert.Equal(0, t.CheckArchitecture().Violations.Count(v => v.Severity == Severity.Error));
+        Assert.Equal(0, (await t.CheckArchitecture(ct: Ct)).Violations.Count(v => v.Severity == Severity.Error));
     }
 
     [Fact]
     public async Task Set_classification_moves_a_type_between_contexts()
     {
         var (t, root) = await Open("Clean");
-        t.UpsertContext(new("Billing", Subdomain.Supporting, null, [], [], [], [], []));
-        t.SetClassification([new("Clean.Domain.Ordering.Money", "Billing", ElementKind.ValueObject)]);
+        await t.UpsertContext(new("Billing", Subdomain.Supporting, null, [], [], [], [], []), Ct);
+        await t.SetClassification([new("Clean.Domain.Ordering.Money", "Billing", ElementKind.ValueObject)], Ct);
         var contexts = Metadata.LoadContexts(root).ToDictionary(c => c.Name);
         Assert.DoesNotContain(contexts["Ordering"].Elements, e => e.Symbol.EndsWith(".Money"));
         Assert.Contains(contexts["Billing"].Elements, e => e.Symbol.EndsWith(".Money"));
@@ -69,7 +80,7 @@ public class ToolTests
     public async Task Aggregate_parts_cannot_be_reclassified_by_set_classification()
     {
         var (t, _) = await Open("Clean");
-        var e = Assert.Throws<McpException>(() => t.SetClassification([new("Clean.Domain.Ordering.Order", "Ordering", ElementKind.ValueObject)]));
+        var e = await Assert.ThrowsAsync<McpException>(() => t.SetClassification([new("Clean.Domain.Ordering.Order", "Ordering", ElementKind.ValueObject)], Ct));
         Assert.Contains("upsert_context", e.Message);
     }
 
@@ -77,63 +88,66 @@ public class ToolTests
     public async Task Invalid_input_is_rejected_without_writing()
     {
         var (t, root) = await Open("Clean");
-        var before = Directory.EnumerateFiles(Path.Combine(root, Metadata.Dir), "*", SearchOption.AllDirectories).Count();
-        Assert.Contains("do not resolve", Assert.Throws<McpException>(() =>
-            t.UpsertContext(new("Ghost", Subdomain.Core, null, [], [], [new("No.Such.Type", ElementKind.Entity)], [], []))).Message);
-        Assert.Throws<McpException>(() => t.UpsertContext(new("../evil", Subdomain.Core, null, [], [], [], [], [])));
-        Assert.Throws<McpException>(() => t.SetClassification([new("Clean.Domain.Ordering.Order", "Nope", ElementKind.Entity)]));
-        Assert.Throws<McpException>(() => t.SetClassification([new("No.Such.Type", "Ordering", ElementKind.Entity)]));
-        Assert.Throws<McpException>(() => t.RecordDecision("t", "maybe", "c", "d", "q"));
-        Assert.Equal(before, Directory.EnumerateFiles(Path.Combine(root, Metadata.Dir), "*", SearchOption.AllDirectories).Count());
+        int Files() => Directory.EnumerateFiles(Path.Combine(root, Metadata.Dir), "*", SearchOption.AllDirectories).Count();
+        var before = Files();
+        Assert.Contains("do not resolve", (await Assert.ThrowsAsync<McpException>(() =>
+            t.UpsertContext(new("Ghost", Subdomain.Core, null, [], [], [new("No.Such.Type", ElementKind.Entity)], [], []), Ct))).Message);
+        await Assert.ThrowsAsync<McpException>(() => t.UpsertContext(new("../evil", Subdomain.Core, null, [], [], [], [], []), Ct));
+        await Assert.ThrowsAsync<McpException>(() => t.SetClassification([new("Clean.Domain.Ordering.Order", "Nope", ElementKind.Entity)], Ct));
+        await Assert.ThrowsAsync<McpException>(() => t.SetClassification([new("No.Such.Type", "Ordering", ElementKind.Entity)], Ct));
+        await Assert.ThrowsAsync<McpException>(() => t.RecordDecision("t", "maybe", "c", "d", "q", ct: Ct));
+        Assert.Equal(before, Files());
     }
 
     [Fact]
     public async Task Decisions_are_numbered_and_slugged()
     {
         var (t, root) = await Open("Clean");
-        var first = t.RecordDecision("Use outbox for events!", "accepted", "ctx", "decision", "conseq", ["direct publish"]);
-        var second = t.RecordDecision("Second", "proposed", "ctx", "decision", "conseq");
+        var first = await t.RecordDecision("Use outbox for events!", "accepted", "ctx", "decision", "conseq", ["direct publish"], Ct);
+        var second = await t.RecordDecision("Second", "proposed", "ctx", "decision", "conseq", ct: Ct);
         Assert.Equal((1, 2), (first.Id, second.Id));
         Assert.True(File.Exists(Path.Combine(root, Metadata.Dir, "decisions", "0001-use-outbox-for-events.json")));
-        Assert.Equal(2, ((Adr[])t.GetMetadata("decisions")).Length);
+        Assert.Equal(2, ((Adr[])await t.GetMetadata("decisions", Ct)).Length);
     }
 
     [Fact]
     public async Task Baseline_hides_known_violations_and_new_ones_still_fail()
     {
         var (t, root) = await Open("Dd");
-        var total = t.CheckArchitecture().Count;
+        await Repair(t, root);
+        var total = (await t.CheckArchitecture(ct: Ct)).Count;
         Assert.True(total > 0);
-        t.BaselineViolations();
-        var after = t.CheckArchitecture();
+        await t.BaselineViolations(ct: Ct);
+        var after = await t.CheckArchitecture(ct: Ct);
         Assert.Equal((0, total), (after.Count, after.Baselined));
-        Assert.Equal(total, t.CheckArchitecture(includeBaselined: true).Count);
+        Assert.Equal(total, (await t.CheckArchitecture(includeBaselined: true, ct: Ct)).Count);
 
         // a violation created after baselining is not covered by it
-        var ordering = Metadata.LoadContexts(root).Single(c => c.Name == "Ordering");
-        t.UpsertContext(ordering with { Elements = [.. ordering.Elements, new("Dd.Domain.Ordering.Stray", ElementKind.ValueObject)] });
-        Assert.Contains(t.CheckArchitecture().Violations, v => v.RuleId == "DDD003" && v.Symbol == "Dd.Domain.Ordering.Stray");
+        await t.SetClassification([new("Dd.Domain.Ordering.Stray", "Ordering", ElementKind.ValueObject)], Ct);
+        Assert.Contains((await t.CheckArchitecture(ct: Ct)).Violations, v => v.RuleId == "DDD003" && v.Symbol == "Dd.Domain.Ordering.Stray");
     }
 
     [Fact]
     public async Task Partial_baseline_keeps_other_rules()
     {
         var (t, root) = await Open("Dd");
-        t.BaselineViolations(["CA001"]);
-        t.BaselineViolations(["CA002"]);
+        await Repair(t, root);
+        await t.BaselineViolations(["CA001"], Ct);
+        await t.BaselineViolations(["CA002"], Ct);
         var kept = Metadata.LoadBaseline(root);
         Assert.Contains(kept, x => x.StartsWith("CA001|"));
         Assert.Contains(kept, x => x.StartsWith("CA002|"));
-        Assert.DoesNotContain(t.CheckArchitecture().Violations, v => v.RuleId is "CA001" or "CA002");
+        Assert.DoesNotContain((await t.CheckArchitecture(ct: Ct)).Violations, v => v.RuleId is "CA001" or "CA002");
     }
 
     [Fact]
     public async Task Simulate_reports_resolved_violations_without_touching_disk()
     {
         var (t, root) = await Open("Dd");
+        await Repair(t, root);
         var ordering = Metadata.LoadContexts(root).Single(c => c.Name == "Ordering");
         var snapshot = File.ReadAllText(Path.Combine(root, Metadata.Dir, "contexts", "Ordering.json"));
-        var result = t.SimulateChange(new(null, [ordering with { Relations = [new("Billing", ContextPattern.CustomerSupplier, null)] }], null));
+        var result = await t.SimulateChange(new(null, [ordering with { Relations = [new("Billing", ContextPattern.CustomerSupplier, null)] }], null), Ct);
         Assert.Contains(result.Resolved, v => v.RuleId == "DDD008");
         Assert.Empty(result.Introduced);
         Assert.True(result.After.DomainDrivenDesign >= result.Before.DomainDrivenDesign);
@@ -145,7 +159,7 @@ public class ToolTests
     {
         var (t, _) = await Open("Clean");
         // calling the use case a domain event makes DDD004 fire (not named in past tense)
-        var result = t.SimulateChange(new(null, null, [new("Clean.Application.PlaceOrderHandler", "Ordering", ElementKind.DomainEvent)]));
+        var result = await t.SimulateChange(new(null, null, [new("Clean.Application.PlaceOrderHandler", "Ordering", ElementKind.DomainEvent)]), Ct);
         Assert.Contains(result.Introduced, v => v.RuleId == "DDD004");
     }
 
@@ -153,17 +167,17 @@ public class ToolTests
     public async Task Dependency_graph_and_describe_types()
     {
         var (t, _) = await Open("Clean");
-        var g = t.GetDependencyGraph();
+        var g = await t.GetDependencyGraph(ct: Ct);
         Assert.Contains(g.Edges, e => e is { From: "Clean.Application", To: "Clean.Domain" });
         Assert.Equal(0, g.Nodes.Single(n => n.Name == "Clean.Domain").Instability);
         Assert.Empty(g.Cycles);
-        var d = t.DescribeTypes("Clean.Domain");
+        var d = await t.DescribeTypes("Clean.Domain", ct: Ct);
         var order = d.Items.Single(i => i.Fqn == "Clean.Domain.Ordering.Order");
         Assert.True(order.HasId);
         Assert.Equal(ElementKind.AggregateRoot, order.Classification);
         Assert.Equal("Ordering", order.Context);
         Assert.Equal("Domain", order.Layer);
-        Assert.Single(t.DescribeTypes("Clean.*", page: 0, pageSize: 1).Items);
+        Assert.Single((await t.DescribeTypes("Clean.*", page: 0, pageSize: 1, ct: Ct)).Items);
     }
 
     [Fact]
@@ -178,21 +192,22 @@ public class ToolTests
     [Fact]
     public async Task Cli_exit_codes()
     {
-        Assert.Equal(1, await Cli.Create().RunAsync(["check", Fixture.Sln("Dd")], TestContext.Current.CancellationToken));
-        Assert.Equal(0, await Cli.Create().RunAsync(["check", Fixture.Sln("Clean")], TestContext.Current.CancellationToken));
-        Assert.Equal(2, await Cli.Create().RunAsync(["check", Fixture.Copy("Clean", withMetadata: false)], TestContext.Current.CancellationToken));
-        // only warnings/info remain once errors are baselined away; --fail-on picks the threshold
-        Assert.Equal(1, await Cli.Create().RunAsync(["check", Fixture.Sln("Dd"), "--fail-on", "info"], TestContext.Current.CancellationToken));
+        Assert.Equal(3, await Cli.Create().RunAsync(["check", Fixture.Sln("Dd")], Ct));
+        Assert.Equal(3, await Cli.Create().RunAsync(["validate", Fixture.Sln("Dd")], Ct));
+        Assert.Equal(0, await Cli.Create().RunAsync(["check", Fixture.Sln("Clean")], Ct));
+        Assert.Equal(0, await Cli.Create().RunAsync(["validate", Fixture.Sln("Clean")], Ct));
+        Assert.Equal(2, await Cli.Create().RunAsync(["check", Fixture.Copy("Clean", withMetadata: false)], Ct));
     }
 
     [Fact]
-    public async Task Cli_respects_baseline()
+    public async Task Cli_respects_baseline_and_fail_on()
     {
-        var sln = Fixture.Copy("Dd");
-        var tools = new ArchTools(new SolutionSession());
-        await tools.LoadSolution(sln, TestContext.Current.CancellationToken);
-        tools.BaselineViolations();
-        Assert.Equal(0, await Cli.Create().RunAsync(["check", sln, "--fail-on", "info"], TestContext.Current.CancellationToken));
-        Assert.Equal(1, await Cli.Create().RunAsync(["check", sln, "--include-baselined"], TestContext.Current.CancellationToken));
+        var (t, root) = await Open("Dd");
+        await Repair(t, root);
+        var sln = Path.Combine(root, "Dd.slnx");
+        Assert.Equal(1, await Cli.Create().RunAsync(["check", sln], Ct));
+        await t.BaselineViolations(ct: Ct);
+        Assert.Equal(0, await Cli.Create().RunAsync(["check", sln, "--fail-on", "info"], Ct));
+        Assert.Equal(1, await Cli.Create().RunAsync(["check", sln, "--include-baselined"], Ct));
     }
 }

@@ -150,6 +150,23 @@ public static class Metadata
         return result;
     }
 
+    /// <summary>Rewrites type names everywhere in the contexts: the metadata half of a code move or rename.</summary>
+    public static BoundedContext[] RenameSymbols(BoundedContext[] contexts, IReadOnlyDictionary<string, string> map)
+    {
+        string R(string s) => map.GetValueOrDefault(s, s);
+        string[] All(string[] xs) => [.. xs.Select(R)];
+        return [.. contexts.Select(c => c with
+        {
+            Aggregates = [.. c.Aggregates.Select(a => a with
+            {
+                Root = R(a.Root), Members = All(a.Members), Events = All(a.Events), Repository = a.Repository is null ? null : R(a.Repository),
+            })],
+            Elements = [.. c.Elements.Select(e => e with { Symbol = R(e.Symbol) })],
+            Glossary = [.. c.Glossary.Select(g => g with { Symbols = All(g.Symbols) })],
+            Relations = [.. c.Relations.Select(r => r with { Via = r.Via is null ? null : R(r.Via) })],
+        })];
+    }
+
     /// <summary>All type names a context refers to; each must resolve to a source type.</summary>
     public static IEnumerable<string> Symbols(BoundedContext c) =>
         c.Aggregates.SelectMany(a => new[] { a.Root, a.Repository }.Concat(a.Members).Concat(a.Events))

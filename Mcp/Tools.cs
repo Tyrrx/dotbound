@@ -6,14 +6,6 @@ using System.Text.Json.Schema;
 using ModelContextProtocol;
 using ModelContextProtocol.Server;
 
-/// <summary>Holds the loaded solution facts between tool calls.</summary>
-public sealed class SolutionSession
-{
-    public Facts? Facts { get; set; }
-    public Facts Require() => Facts ?? throw new McpException("No solution loaded. Call load_solution first.");
-    public Model Model() => Metadata.LoadModel(Require().Root) ?? throw new McpException("No .architecture/architecture.json; call init_metadata first.");
-}
-
 public sealed record LoadResult(string Solution, string[] Projects, bool HasMetadata, string[] LoadDiagnostics);
 public sealed record Node(string Name, int Ca, int Ce, double Instability, double? Abstractness, double? Distance);
 public sealed record Edge(string From, string To);
@@ -23,6 +15,7 @@ public sealed record TypeView(string Fqn, string Kind, string Project, string? L
 public sealed record DescribeResult(int Total, int Page, int PageSize, TypeView[] Items);
 public sealed record MetadataBundle(ArchitectureConfig Config, BoundedContext[] Contexts, Adr[] Decisions, int Baselined);
 public sealed record SimulatePatch(ArchitectureConfig? Config, BoundedContext[]? Contexts, ClassificationEntry[]? Classify);
+public sealed record Rename(string From, string To);
 public sealed record SimulateResult(Violation[] Introduced, Violation[] Resolved, Scores Before, Scores After);
 
 [McpServerToolType]
@@ -47,17 +40,32 @@ public sealed class ArchTools(SolutionSession session)
         foreach (var c in after.Where(c => !old.TryGetValue(c.Name, out var j) || j != J(c))) Metadata.SaveContext(root, c);
     }
 
-    [McpServerTool(Name = "load_solution"), Description("Open a .sln/.slnx with Roslyn and cache the facts for later calls. Check loadDiagnostics: a partial load hides violations.")]
+    /// <summary>Appended to every write so the agent knows whether the repair is complete.</summary>
+    static string SyncStatus(Facts f) =>
+        Metadata.LoadModel(f.Root) is { } m && Rules.Drift(f, m) is { Count: > 0 } d
+            ? $" {d.Count} drift item(s) left; call validate_model."
+            : " Model in sync with the code.";
+
+    static Model Empty => new(new(1, "", null, [], [], []), []);
+
+    [McpServerTool(Name = "load_solution"), Description("Open a .sln/.slnx with Roslyn. Later calls re-read changed files automatically. Check loadDiagnostics: a partial load hides violations.")]
     public async Task<LoadResult> LoadSolution([Description("Path to the .sln or .slnx")] string path, CancellationToken ct)
     {
-        var f = session.Facts = await Facts.LoadAsync(path, ct);
+        var f = await session.OpenAsync(path, ct);
         return new(f.SolutionPath, [.. f.Projects.Select(p => p.Name)], Metadata.Load(f.Root) is not null, f.Diagnostics);
     }
 
-    [McpServerTool(Name = "get_dependency_graph", ReadOnly = true), Description("Dependency graph with Ca/Ce/instability, abstractness and distance (projects only) plus cycles.")]
-    public GraphResult GetDependencyGraph([Description("project or namespace")] string level = "project", [Description("Optional glob on node names")] string? scope = null)
+    [McpServerTool(Name = "validate_model", ReadOnly = true), Description("Compare the persisted architecture model with the current code. Lists drift (META001 missing types, META002 unclassified domain types, META003 projects in no layer) with concrete fixes. Call it after every code change.")]
+    public async Task<ValidationResult> ValidateModel(CancellationToken ct)
     {
-        var f = session.Require();
+        var f = await session.CurrentAsync(ct);
+        return Validate.Run(f, session.RequireModel(f), session.Previous);
+    }
+
+    [McpServerTool(Name = "get_dependency_graph", ReadOnly = true), Description("Dependency graph with Ca/Ce/instability, abstractness and distance (projects only) plus cycles. Refuses while the model is out of sync.")]
+    public async Task<GraphResult> GetDependencyGraph([Description("project or namespace")] string level = "project", [Description("Optional glob on node names")] string? scope = null, CancellationToken ct = default)
+    {
+        var (f, _) = await session.InSyncAsync(ct);
         var g = level == "namespace" ? f.NamespaceGraph() : f.ProjectGraph();
         var ca = g.Keys.ToDictionary(k => k, k => g.Count(kv => kv.Value.Contains(k)));
         var nodes = g.Keys.Where(k => scope is null || Metadata.Glob(scope, k)).Order().Select(k =>
@@ -74,13 +82,13 @@ public sealed class ArchTools(SolutionSession session)
     }
 
     [McpServerTool(Name = "describe_types", ReadOnly = true), Description("Structural facts per type: kind, bases, mutability, behaviour count, identity, outgoing dependencies and current classification.")]
-    public DescribeResult DescribeTypes(
+    public async Task<DescribeResult> DescribeTypes(
         [Description("Glob matched against project name, namespace or full type name")] string scope = "*",
-        int page = 0, [Description("1-200")] int pageSize = 50)
+        int page = 0, [Description("1-200")] int pageSize = 50, CancellationToken ct = default)
     {
-        var f = session.Require();
-        var model = Metadata.LoadModel(f.Root);
-        var ix = new Index(f, model ?? new Model(new(1, "", null, [], [], []), []));
+        var f = await session.CurrentAsync(ct);
+        var model = session.LoadModel(f);
+        var ix = new Index(f, model ?? Empty);
         pageSize = Math.Clamp(pageSize, 1, 200);
         var deps = f.TypeRefs.GroupBy(r => r.FromType).ToDictionary(g => g.Key, g => g.Select(r => r.ToType).Distinct().Order().ToArray());
         var all = f.Types.Where(t => Metadata.Glob(scope, t.Project) || Metadata.Glob(scope, t.Namespace) || Metadata.Glob(scope, t.Fqn)).OrderBy(t => t.Fqn).ToList();
@@ -92,26 +100,26 @@ public sealed class ArchTools(SolutionSession session)
     }
 
     [McpServerTool(Name = "suggest_classification", ReadOnly = true), Description("Heuristic guesses of DDD/Clean roles with confidence and reason. Writes nothing; confirm with set_classification.")]
-    public Suggestion[] SuggestClassification([Description("Glob on project, namespace or type name")] string? scope = null, bool includeClassified = false)
+    public async Task<Suggestion[]> SuggestClassification([Description("Glob on project, namespace or type name")] string? scope = null, bool includeClassified = false, CancellationToken ct = default)
     {
-        var f = session.Require();
-        return Suggest.For(f, Metadata.LoadModel(f.Root) ?? new Model(new(1, "", null, [], [], []), []), scope, includeClassified);
+        var f = await session.CurrentAsync(ct);
+        return Suggest.For(f, session.LoadModel(f) ?? Empty, scope, includeClassified);
     }
 
     [McpServerTool(Name = "init_metadata"), Description("Scaffold .architecture/architecture.json next to the solution (layers inferred from project names). Never overwrites.")]
-    public string InitMetadata()
+    public async Task<string> InitMetadata(CancellationToken ct = default)
     {
-        var f = session.Require();
+        var f = await session.CurrentAsync(ct);
         return Metadata.Init(f.Root, f.SolutionPath, f.Projects.Select(p => p.Name)) is null
             ? $"{Metadata.ConfigPath(f.Root)} already exists; not changed."
-            : $"Created {Metadata.ConfigPath(f.Root)}. Review the layer globs and compositionRoot.";
+            : $"Created {Metadata.ConfigPath(f.Root)}. Review the layer globs and compositionRoot." + SyncStatus(f);
     }
 
     [McpServerTool(Name = "get_metadata", ReadOnly = true), Description("Read the committed metadata. section: omit for everything, 'layers' for the config, 'decisions' for ADRs, or a bounded context name.")]
-    public object GetMetadata(string? section = null)
+    public async Task<object> GetMetadata(string? section = null, CancellationToken ct = default)
     {
-        var f = session.Require();
-        var model = session.Model();
+        var f = await session.CurrentAsync(ct);
+        var model = session.RequireModel(f);
         return section switch
         {
             null => new MetadataBundle(model.Config, model.Contexts, Metadata.LoadDecisions(f.Root), Metadata.LoadBaseline(f.Root).Count),
@@ -122,49 +130,62 @@ public sealed class ArchTools(SolutionSession session)
     }
 
     [McpServerTool(Name = "set_config"), Description("Replace architecture.json (layers, composition root, forbidden namespaces per layer, disabled rules). Read it with get_metadata('layers') first.")]
-    public string SetConfig(ArchitectureConfig config)
+    public async Task<string> SetConfig(ArchitectureConfig config, CancellationToken ct = default)
     {
-        var f = session.Require();
+        var f = await session.CurrentAsync(ct);
         Guard(() => { Metadata.SaveConfig(f.Root, config); return 0; });
-        return $"Wrote {Metadata.ConfigPath(f.Root)}.";
+        return $"Wrote {Metadata.ConfigPath(f.Root)}." + SyncStatus(f);
     }
 
     [McpServerTool(Name = "upsert_context"), Description("Create or replace one bounded context file. Every referenced type must be a fully qualified source type.")]
-    public string UpsertContext(BoundedContext context)
+    public async Task<string> UpsertContext(BoundedContext context, CancellationToken ct = default)
     {
-        var f = session.Require();
+        var f = await session.CurrentAsync(ct);
         RequireResolved(f, [context]);
         Guard(() => { Metadata.SaveContext(f.Root, context); return 0; });
-        return $"Wrote {Metadata.Dir}/contexts/{context.Name}.json.";
+        return $"Wrote {Metadata.Dir}/contexts/{context.Name}.json." + SyncStatus(f);
     }
 
     [McpServerTool(Name = "set_classification"), Description("Batch-assign types to a context with a role. Moves a type out of any other context's elements. The contexts must already exist.")]
-    public string SetClassification(ClassificationEntry[] entries)
+    public async Task<string> SetClassification(ClassificationEntry[] entries, CancellationToken ct = default)
     {
-        var f = session.Require();
-        var model = session.Model();
+        var f = await session.CurrentAsync(ct);
+        var model = session.RequireModel(f);
         var missing = entries.Select(e => e.Symbol).Where(s => f.Types.All(t => t.Fqn != s)).ToArray();
         if (missing.Length > 0) throw new McpException("Unknown types: " + string.Join(", ", missing));
         var after = Guard(() => Metadata.ApplyClassification(model.Contexts, entries));
         SaveChanged(f.Root, model.Contexts, after);
-        return $"Classified {entries.Length} type(s).";
+        return $"Classified {entries.Length} type(s)." + SyncStatus(f);
     }
 
-    [McpServerTool(Name = "check_architecture", ReadOnly = true), Description("Run the rule catalogue (see resource arch://rules) against the metadata; returns violations and heuristic 0-10 scores for Clean Architecture and DDD.")]
-    public CheckResult CheckArchitecture([Description("Restrict to these rule ids")] string[]? ruleIds = null, bool includeBaselined = false)
+    [McpServerTool(Name = "rename_symbols"), Description("Rewrite type names everywhere in the model after a code move or rename (aggregates, elements, glossary, relations). Every target must exist in the code.")]
+    public async Task<string> RenameSymbols(Rename[] renames, CancellationToken ct = default)
     {
-        var f = session.Require();
-        return Checker.Run(f, session.Model(), Metadata.LoadBaseline(f.Root), ruleIds, includeBaselined);
+        var f = await session.CurrentAsync(ct);
+        var model = session.RequireModel(f);
+        var referenced = model.Contexts.SelectMany(Metadata.Symbols).ToHashSet();
+        var notInModel = renames.Where(r => !referenced.Contains(r.From)).Select(r => r.From).ToArray();
+        if (notInModel.Length > 0) throw new McpException("Not in the model: " + string.Join(", ", notInModel));
+        var unknown = renames.Where(r => f.Types.All(t => t.Fqn != r.To)).Select(r => r.To).ToArray();
+        if (unknown.Length > 0) throw new McpException("Targets do not exist in the code: " + string.Join(", ", unknown));
+        var after = Metadata.RenameSymbols(model.Contexts, renames.ToDictionary(r => r.From, r => r.To));
+        SaveChanged(f.Root, model.Contexts, after);
+        return $"Renamed {renames.Length} symbol(s)." + SyncStatus(f);
     }
 
-    [McpServerTool(Name = "simulate_change", ReadOnly = true), Description("What-if on metadata only: apply a patch (config, context upserts, classifications) in memory and report violations introduced and resolved. Code moves are not simulated; refactor first, then check_architecture.")]
-    public SimulateResult SimulateChange(SimulatePatch patch)
+    [McpServerTool(Name = "check_architecture", ReadOnly = true), Description("Run the rule catalogue (see resource arch://rules) against the model; returns violations and heuristic 0-10 scores. Refuses while the model is out of sync.")]
+    public async Task<CheckResult> CheckArchitecture([Description("Restrict to these rule ids")] string[]? ruleIds = null, bool includeBaselined = false, CancellationToken ct = default)
     {
-        var f = session.Require();
-        var model = session.Model();
+        var (f, m) = await session.InSyncAsync(ct);
+        return Checker.Run(f, m, Metadata.LoadBaseline(f.Root), ruleIds, includeBaselined);
+    }
+
+    [McpServerTool(Name = "simulate_change", ReadOnly = true), Description("What-if on the model: apply a patch (config, context upserts, classifications) in memory and report violations introduced and resolved. For code changes, edit the code and call validate_model then check_architecture.")]
+    public async Task<SimulateResult> SimulateChange(SimulatePatch patch, CancellationToken ct = default)
+    {
+        var (f, model) = await session.InSyncAsync(ct);
         var contexts = model.Contexts.Where(c => patch.Contexts?.All(p => p.Name != c.Name) ?? true).Concat(patch.Contexts ?? []).ToArray();
         contexts = Guard(() => Metadata.ApplyClassification(contexts, patch.Classify ?? []));
-        // only what the patch introduces must resolve; stale symbols already on disk are META001's job
         RequireResolved(f, patch.Contexts ?? []);
         var unknown = (patch.Classify ?? []).Select(e => e.Symbol).Where(x => f.Types.All(t => t.Fqn != x)).ToArray();
         if (unknown.Length > 0) throw new McpException("Unknown types: " + string.Join(", ", unknown));
@@ -177,20 +198,21 @@ public sealed class ArchTools(SolutionSession session)
             Rules.Score(f, model, before), Rules.Score(f, after, next));
     }
 
-    [McpServerTool(Name = "record_decision"), Description("Write an architecture decision record to .architecture/decisions/NNNN-slug.json.")]
-    public Adr RecordDecision(string title, [Description("proposed, accepted, deprecated or superseded")] string status,
-        string context, string decision, string consequences, string[]? alternatives = null)
+    [McpServerTool(Name = "record_decision"), Description("Write an architecture decision record to .architecture/decisions/NNNN-slug.json. Refuses while the model is out of sync.")]
+    public async Task<Adr> RecordDecision(string title, [Description("proposed, accepted, deprecated or superseded")] string status,
+        string context, string decision, string consequences, string[]? alternatives = null, CancellationToken ct = default)
     {
         if (status is not ("proposed" or "accepted" or "deprecated" or "superseded")) throw new McpException("status must be proposed, accepted, deprecated or superseded.");
         if (string.IsNullOrWhiteSpace(title)) throw new McpException("title is required.");
-        return Metadata.SaveDecision(session.Require().Root, title, status, context, decision, consequences, alternatives ?? []);
+        var (f, _) = await session.InSyncAsync(ct);
+        return Metadata.SaveDecision(f.Root, title, status, context, decision, consequences, alternatives ?? []);
     }
 
-    [McpServerTool(Name = "baseline_violations"), Description("Accept the current violations (all, or only the given rules) in baseline.json so CI only fails on new ones. Rules not listed keep their existing baseline entries.")]
-    public string BaselineViolations(string[]? ruleIds = null)
+    [McpServerTool(Name = "baseline_violations"), Description("Accept the current violations (all, or only the given rules) in baseline.json so CI only fails on new ones. Rules not listed keep their entries. Drift cannot be baselined: repair the model instead.")]
+    public async Task<string> BaselineViolations(string[]? ruleIds = null, CancellationToken ct = default)
     {
-        var f = session.Require();
-        var current = Rules.Check(f, session.Model(), ruleIds).Select(Metadata.Fingerprint);
+        var (f, m) = await session.InSyncAsync(ct);
+        var current = Rules.Check(f, m, ruleIds).Select(Metadata.Fingerprint);
         var kept = ruleIds is null ? [] : Metadata.LoadBaseline(f.Root).Where(x => !ruleIds.Contains(x.Split('|')[0]));
         var all = kept.Concat(current).ToArray();
         Metadata.SaveBaseline(f.Root, all);
@@ -244,8 +266,18 @@ public static class ArchPrompts
     public static string Evolve([Description("Rule id or goal, e.g. CA001")] string goal) => $"""
         Work towards: {goal}.
         1. check_architecture and pick the violations that matter.
-        2. simulate_change for any metadata change (layers, contexts, relations) and read what it introduces or resolves.
-        3. Refactor the code with your refactoring tools, then check_architecture again; the violation must be gone and no new one introduced.
-        4. record_decision for every decision that was not obvious (alternatives included). Use baseline_violations only for debt the user explicitly accepts.
+        2. simulate_change for any model change (layers, contexts, relations) and read what it introduces or resolves.
+        3. Refactor the code with your refactoring tools.
+        4. validate_model. Repair every drift item with rename_symbols, set_classification, upsert_context or set_config until the model is in sync.
+        5. check_architecture again: the violation must be gone and no new one introduced.
+        6. record_decision for every decision that was not obvious (alternatives included). Use baseline_violations only for debt the user explicitly accepts.
+        """;
+
+    public const string Instructions = """
+        This server keeps an architecture model of a .NET solution in .architecture/ (layers, bounded contexts, classifications, decisions) and checks the code against it.
+        The model must always describe the code. Every tool re-reads changed files; check_architecture, get_dependency_graph, simulate_change,
+        record_decision and baseline_violations refuse with MODEL OUT OF SYNC while it does not.
+        After every code change call validate_model and repair the model with rename_symbols, set_classification, upsert_context or set_config
+        before doing anything else. Never edit the files under .architecture/ by hand; the tools validate every symbol.
         """;
 }

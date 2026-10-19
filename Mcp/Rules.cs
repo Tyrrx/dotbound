@@ -82,6 +82,7 @@ public static class Rules
         new("DDD008", "DDD: context mapping", "A type references another bounded context without a declared relation, or bypasses the relation's ACL type."),
         new("META001", "Metadata drift", "Metadata names a type or project that no longer exists."),
         new("META002", "Metadata drift", "A public Domain-layer type is not classified in any context (only checked once contexts exist)."),
+        new("META003", "Metadata drift", "A solution project matches no layer."),
     ];
 
     public static List<Violation> Check(Facts f, ArchitectureConfig c, string[]? only = null) => Check(f, new Model(c, []), only);
@@ -93,10 +94,18 @@ public static class Rules
         [
             .. CA001(f, m.Config), .. CA002(f, m.Config), .. CA003(f), .. CA004(f), .. CA005(f, m.Config, ix), .. CA006(f, m.Config),
             .. DDD001(f, m, ix), .. DDD002(ix), .. DDD003(ix), .. DDD004(ix), .. DDD005(ix), .. DDD006(m.Config, ix),
-            .. DDD007(m.Config, ix), .. DDD008(f, m, ix), .. META001(f, m), .. META002(m, ix),
+            .. DDD007(m.Config, ix), .. DDD008(f, m, ix), .. Drift(f, m, ix),
         ];
         return [.. all.Where(v => !m.Config.DisabledRules.Contains(v.RuleId) && (only is null || only.Contains(v.RuleId)))];
     }
+
+    public static readonly string[] DriftRules = ["META001", "META002", "META003"];
+
+    /// <summary>Places where the persisted model no longer describes the code. Any of these blocks the model-based tools.</summary>
+    public static List<Violation> Drift(Facts f, Model m) =>
+        [.. Drift(f, m, new Index(f, m)).Where(v => !m.Config.DisabledRules.Contains(v.RuleId))];
+
+    static IEnumerable<Violation> Drift(Facts f, Model m, Index ix) => [.. META001(f, m), .. META002(m, ix), .. META003(f, m.Config)];
 
     static Violation At(string rule, Severity s, TypeFact t, string msg, string fix) => new(rule, s, t.File, t.Line, t.Fqn, msg, fix);
     static string? LayerName(ArchitectureConfig c, string project) => Metadata.LayerOf(c, project)?.Name;
@@ -307,8 +316,15 @@ public static class Rules
         foreach (var t in ix.Types.Values.Where(t => t is { IsPublic: true, IsNested: false, IsStatic: false }
                      && t.Kind is not ("enum" or "delegate") && LayerName(m.Config, t.Project) == "Domain"
                      && !t.Bases.Contains("System.Exception") && !ix.Classified.ContainsKey(t.Fqn)))
-            yield return At("META002", Severity.Info, t, $"Public domain type {t.Name} is not classified in any context.",
+            yield return At("META002", Severity.Error, t, $"Public domain type {t.Fqn} is not in the model.",
                 "Classify it with set_classification (see the classify prompt).");
+    }
+
+    static IEnumerable<Violation> META003(Facts f, ArchitectureConfig c)
+    {
+        foreach (var p in f.Projects.Where(p => Metadata.LayerOf(c, p.Name) is null))
+            yield return new("META003", Severity.Error, $"{Metadata.Dir}/architecture.json", null, p.Name,
+                $"Project {p.Name} is in no layer.", "Add the project (or a glob matching it) to a layer with set_config.");
     }
 
     static readonly int[] CaBands = [0, 2, 3, 5, 6, 8, 9, 10];

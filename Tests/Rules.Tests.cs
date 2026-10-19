@@ -38,7 +38,7 @@ public class RuleTests
     [Fact]
     public void Every_catalogue_rule_has_a_test()
     {
-        var covered = ShopRules.Concat(DdRules).Append("CA004").ToHashSet();
+        var covered = ShopRules.Concat(DdRules).Append("CA004").Append("META003").ToHashSet();   // CA004 synthetic, META003 in SyncTests
         Assert.Equal(Rules.Catalogue.Select(r => r.Id).Order(), covered.Order());
     }
 
