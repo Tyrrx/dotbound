@@ -10,8 +10,9 @@ public sealed record GraphResult(string Level, Node[] Nodes, Edge[] Edges, List<
 public sealed record TypeView(string Fqn, string Kind, string Project, string? Layer, string[] Bases, int MutableMembers, int BehaviourMethods,
     bool HasId, string[] DependsOn, string? Context, ElementKind? Classification, string File, int Line);
 public sealed record DescribeResult(int Total, int Page, int PageSize, TypeView[] Items);
-public sealed record MetadataBundle(ArchitectureConfig Config, BoundedContext[] Contexts, Adr[] Decisions, int Accepted);
-public sealed record SimulatePatch(ArchitectureConfig? Config, ContextPatch[]? Contexts, ClassificationEntry[]? Classify);
+public sealed record MetadataBundle(ArchitectureConfig Config, Layer[] Layers, string[] CompositionRoots, BoundedContext[] Contexts, Adr[] Decisions, int Accepted);
+public sealed record LayersView(ArchitectureConfig Config, Layer[] Layers, string[] CompositionRoots);
+public sealed record SimulatePatch(ArchitectureConfig? Config, ContextPatch[]? Contexts, ClassificationEntry[]? Classify, Layer[]? Layers = null);
 public sealed record SimulateResult(Violation[] Introduced, Violation[] Resolved, Scores Before, Scores After);
 
 /// <summary>Everything the MCP tools and the CLI do, independent of how they are called.</summary>
@@ -23,7 +24,7 @@ public sealed class ArchitectureUseCases(IFactSource facts, IModelStore store, I
         catch (ArgumentException e) { throw new UseCaseException(e.Message); }
     }
 
-    static Model Empty => new(new(1, "", null, [], [], []), []);
+    static Model Empty => new(new(1, "", [], []), [], [], []);
 
     public Model? LoadModel(Facts f) => store.LoadConfig(f.Root) is { } c ? Metadata.Materialize(f, c) : null;
 
@@ -96,7 +97,7 @@ public sealed class ArchitectureUseCases(IFactSource facts, IModelStore store, I
         var deps = f.TypeRefs.GroupBy(r => r.FromType).ToDictionary(g => g.Key, g => g.Select(r => r.ToType).Distinct().Order().ToArray());
         var all = f.Types.Where(t => Metadata.Glob(scope, t.Project) || Metadata.Glob(scope, t.Namespace) || Metadata.Glob(scope, t.Fqn)).OrderBy(t => t.Fqn).ToList();
         var items = all.Skip(Math.Max(0, page) * pageSize).Take(pageSize).Select(t => new TypeView(
-            t.Fqn, t.Kind, t.Project, model is null ? null : Metadata.LayerOf(model.Config, t.Project)?.Name, t.Bases, t.MutableMembers, t.BehaviourMethods,
+            t.Fqn, t.Kind, t.Project, model is null ? null : Metadata.LayerOf(model, t.Project)?.Name, t.Bases, t.MutableMembers, t.BehaviourMethods,
             t.HasId, deps.GetValueOrDefault(t.Fqn) ?? [], ix.ContextOf(t.Fqn),
             ix.Classified.TryGetValue(t.Fqn, out var c) ? c.Kind : null, t.File, t.Line)).ToArray();
         return new(all.Count, page, pageSize, items);
@@ -111,9 +112,11 @@ public sealed class ArchitectureUseCases(IFactSource facts, IModelStore store, I
     public async Task<string> InitMetadata(CancellationToken ct)
     {
         var f = await facts.CurrentAsync(ct);
-        return store.Init(f.Root, f.SolutionPath, f.Projects.Select(p => p.Name)) is null
-            ? $"{store.ConfigPath(f.Root)} already exists; not changed."
-            : $"Created {store.ConfigPath(f.Root)}. Review the layer globs and compositionRoot." + await SyncStatus(ct);
+        if (!store.Init(f.Root, f.SolutionPath)) return $"{store.ConfigPath(f.Root)} already exists; not changed.";
+        var presentation = Metadata.DefaultLayers.Single(l => l.Name == "Presentation");
+        writer.DeclareLayers(f, Metadata.DefaultLayers, f.Projects.Select(p => p.Name).FirstOrDefault(p => presentation.Projects.Any(g => Metadata.Glob(g, p))));
+        return $"Created {store.ConfigPath(f.Root)} and [assembly: Layer] attributes for the projects whose names match a default layer. "
+               + "Review them, add the ones still missing and check [assembly: CompositionRoot]." + await SyncStatus(ct);
     }
 
     public async Task<object> GetMetadata(string? section, CancellationToken ct)
@@ -122,8 +125,8 @@ public sealed class ArchitectureUseCases(IFactSource facts, IModelStore store, I
         var model = RequireModel(f);
         return section switch
         {
-            null => new MetadataBundle(model.Config, model.Contexts, store.LoadDecisions(f.Root), f.Annotations.Accepted.Length),
-            "layers" => model.Config,
+            null => new MetadataBundle(model.Config, model.Layers, model.CompositionRoots, model.Contexts, store.LoadDecisions(f.Root), f.Annotations.Accepted.Length),
+            "layers" => new LayersView(model.Config, model.Layers, model.CompositionRoots),
             "decisions" => store.LoadDecisions(f.Root),
             _ => model.Contexts.FirstOrDefault(c => c.Name == section) ?? throw new UseCaseException($"No context '{section}'."),
         };
@@ -162,7 +165,7 @@ public sealed class ArchitectureUseCases(IFactSource facts, IModelStore store, I
         var contexts = Guard(() => Metadata.ApplyClassification([.. upserts.Values], patch.Classify ?? []));
         var unknown = (patch.Classify ?? []).Select(e => e.Symbol).Where(x => f.Types.All(t => t.Fqn != x)).ToArray();
         if (unknown.Length > 0) throw new UseCaseException("Unknown types: " + string.Join(", ", unknown));
-        var after = model with { Config = patch.Config ?? model.Config, Contexts = contexts };
+        var after = model with { Config = patch.Config ?? model.Config, Layers = patch.Layers ?? model.Layers, Contexts = contexts };
         var before = Rules.Check(f, model);
         var next = Rules.Check(f, after);
         var was = before.Select(Metadata.Fingerprint).ToHashSet();

@@ -15,8 +15,8 @@ public interface IModelStore
 {
     string ConfigPath(string root);
     ArchitectureConfig? LoadConfig(string root);
-    /// <summary>Scaffolds the config; null (and nothing written) if it already exists.</summary>
-    ArchitectureConfig? Init(string root, string solutionFile, IEnumerable<string> projectNames);
+    /// <summary>Scaffolds the config; false (and nothing written) if it already exists.</summary>
+    bool Init(string root, string solutionFile);
     /// <summary>Throws <see cref="ArgumentException"/> for an invalid config.</summary>
     void SaveConfig(string root, ArchitectureConfig config);
     Adr[] LoadDecisions(string root);
@@ -32,6 +32,9 @@ public interface IAnnotationWriter
     void Accept(Facts facts, IReadOnlyCollection<Violation> violations);
     /// <summary>Removes these [AcceptViolation] attributes (found at their recorded file and line).</summary>
     void Remove(Facts facts, IReadOnlyCollection<AcceptDecl> accepts);
+    /// <summary>Writes [assembly: Layer] (first layer whose project glob matches) into each project that declares no layer yet,
+    /// and [assembly: CompositionRoot] into <paramref name="compositionRoot"/> unless some project declares one already.</summary>
+    void DeclareLayers(Facts facts, IReadOnlyCollection<Layer> layers, string? compositionRoot);
 }
 
 /// <summary>A use case refused the request; the message is meant for the agent or user.</summary>

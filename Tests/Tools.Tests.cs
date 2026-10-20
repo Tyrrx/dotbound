@@ -76,14 +76,15 @@ public class ToolTests
     }
 
     [Fact]
-    public async Task Set_config_rejects_unknown_or_drift_rules_per_layer()
+    public async Task Layer_attributes_may_disable_rules_but_not_drift_rules()
     {
         var (t, root) = await Open("Clean");
-        var cfg = Store.LoadConfig(root)!;
-        Layer[] With(Rule rule) => [.. cfg.Layers.Select((l, i) => i == 0 ? l with { DisabledRules = [rule] } : l)];
-        await Assert.ThrowsAsync<McpException>(() => t.SetConfig(cfg with { Layers = With(Rule.ModelUnclassifiedType) }, Ct));
-        await t.SetConfig(cfg with { Layers = With(Rule.NewOutsideCompositionRoot) }, Ct);
-        Assert.Equal([Rule.NewOutsideCompositionRoot], Store.LoadConfig(root)!.Layers[0].DisabledRules!);
+        const string file = "Clean.Domain/" + AnnotationWriter.AssemblyFile;
+        Edit(root, file, s => s.Replace("Layer(\"Domain\", 0)", "Layer(\"Domain\", 0, DisabledRules = new[] { Rule.ModelUnclassifiedType })"));
+        var fix = Assert.Single((await t.ValidateModel(Ct)).Fixes);
+        Assert.Equal((Rule.ModelUnknownReference, "Domain", "edit_code"), (fix.RuleId, fix.Symbol, fix.Tool));
+        Edit(root, file, s => s.Replace("ModelUnclassifiedType", "NewOutsideCompositionRoot"));
+        Assert.True((await t.ValidateModel(Ct)).InSync);
     }
 
     [Fact]
@@ -101,9 +102,11 @@ public class ToolTests
     public async Task Init_scaffolds_once_and_never_overwrites()
     {
         var (t, root) = await Open("Clean", metadata: false);
+        foreach (var file in Directory.EnumerateFiles(root, AnnotationWriter.AssemblyFile, SearchOption.AllDirectories)) File.Delete(file);
         Assert.Contains("Created", await t.InitMetadata(Ct));
-        Assert.Equal("Clean.Api", Store.LoadConfig(root)!.CompositionRoot);
-        Assert.Equal([Rule.NewOutsideCompositionRoot], Store.LoadConfig(root)!.Layers.Single(l => l.Name == "Tests").DisabledRules!);
+        Assert.Equal("using Architecture;\n[assembly: Layer(\"Presentation\", 2)]\n[assembly: CompositionRoot]\n", Read(root, "Clean.Api/" + AnnotationWriter.AssemblyFile));
+        Assert.Equal("using Architecture;\n[assembly: Layer(\"Domain\", 0)]\n", Read(root, "Clean.Domain/" + AnnotationWriter.AssemblyFile));
+        Assert.True((await t.ValidateModel(Ct)).InSync);
         File.WriteAllText(Store.ConfigPath(root), File.ReadAllText(Store.ConfigPath(root)) + " ");
         Assert.Contains("already exists", await t.InitMetadata(Ct));
         Assert.EndsWith(" ", File.ReadAllText(Store.ConfigPath(root)));
@@ -224,16 +227,17 @@ public class ToolTests
         // an accept for a rule that cannot fire on a value object, and a project-level accept for a rule that does not fire
         Edit(root, "Clean.Domain/Ordering.cs", s => s.Replace("[ValueObject]\npublic record Money", "[AcceptViolation(Rule.AnemicEntity)]\n[ValueObject]\npublic record Money"));
         var generated = Path.Combine(root, "Clean.Domain", AnnotationWriter.AssemblyFile);
-        File.WriteAllText(generated, "using Architecture;\n[assembly: AcceptViolation(Rule.DependencyPointsOutward)]\n");
+        var layer = File.ReadAllText(generated);
+        File.AppendAllText(generated, "[assembly: AcceptViolation(Rule.DependencyPointsOutward)]\n");
 
         var stale = (await t.CheckArchitecture(details: true, ct: Ct)).Violations;
         Assert.All(stale, v => Assert.Equal((Rule.StaleAccept, Severity.Warning), (v.RuleId, v.Severity)));
-        Assert.Equal([("Clean.Domain/ArchitectureAnnotations.cs", 2, "Clean.Domain"), ("Clean.Domain/Ordering.cs", 7, "Clean.Domain.Ordering.Money")],
+        Assert.Equal([("Clean.Domain/ArchitectureAnnotations.cs", 3, "Clean.Domain"), ("Clean.Domain/Ordering.cs", 7, "Clean.Domain.Ordering.Money")],
             stale.Select(v => (v.File, v.Line, v.Symbol)).Order());
 
         Assert.Contains("Removed 2 stale", await t.BaselineViolations(ct: Ct));
         Assert.Equal(ordering, Read(root, "Clean.Domain/Ordering.cs"));
-        Assert.False(File.Exists(generated));
+        Assert.Equal(layer, File.ReadAllText(generated));
         Assert.Empty((await t.CheckArchitecture(details: true, ct: Ct)).Violations);
     }
 

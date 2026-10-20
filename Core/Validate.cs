@@ -24,9 +24,9 @@ public static class Validate
         Rule.ModelUnknownReference => new(v.RuleId, v.Symbol, v.Message, EditCode, [], null, $"{v.File}:{v.Line}"),
         Rule.ModelUnclassifiedType => new(v.RuleId, v.Symbol, v.Message, "set_classification", [],
             Suggest.For(f, m, v.Symbol, includeClassified: false).FirstOrDefault(s => s.Symbol == v.Symbol)),
-        _ => new(v.RuleId, v.Symbol, v.Message, "set_config",
-        [.. m.Config.Layers.Where(l => v.Symbol.Contains(l.Name, StringComparison.OrdinalIgnoreCase))
-            .Select(l => new Candidate(l.Name, "project name contains the layer name", 0.6))], null),
+        _ => new(v.RuleId, v.Symbol, v.Message, EditCode,
+        [.. m.Layers.Where(l => v.Symbol.Contains(l.Name, StringComparison.OrdinalIgnoreCase))
+            .Select(l => new Candidate(l.Name, "project name contains the layer name", 0.6))], null, v.File),
     };
 
     public static string Message(IReadOnlyList<DriftFix> fixes, bool forCli, int max = 10)

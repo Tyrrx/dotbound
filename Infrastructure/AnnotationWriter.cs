@@ -7,12 +7,11 @@ using Metadata = Core.Metadata;
 
 namespace Infrastructure;
 
-/// <summary>Writes role and [AcceptViolation] attributes into the source with Roslyn, leaving the rest of each file as it was.</summary>
+/// <summary>Writes role, layer and [AcceptViolation] attributes into the source with Roslyn, leaving the rest of each file as it was.</summary>
 public sealed class AnnotationWriter : IAnnotationWriter
 {
     const string Namespace = "Architecture";
-    /// <summary>Holds the project-level [assembly: AcceptViolation] attributes, created next to the project file when needed.</summary>
-    public const string AssemblyFile = "ArchitectureAnnotations.cs";
+    public const string AssemblyFile = Metadata.AnnotationsFile;
 
     static readonly HashSet<string> RoleNames = [.. Enum.GetNames<ElementKind>()];
 
@@ -39,17 +38,34 @@ public sealed class AnnotationWriter : IAnnotationWriter
         string ProjectOf(Violation v) =>
             v.Project ?? facts.Projects.Select(p => p.Name).FirstOrDefault(n => v.Symbol.StartsWith(n, StringComparison.Ordinal)) ?? facts.Projects[0].Name;
         foreach (var project in pending.Where(v => !types.ContainsKey(v.Symbol)).GroupBy(ProjectOf))
+            AppendAssembly(facts, project.Key, project.Select(v => $"AcceptViolation(Rule.{v.RuleId}{(v.Symbol == project.Key ? "" : $", Target = {Literal(v.Symbol)}")})"));
+    }
+
+    public void DeclareLayers(Facts facts, IReadOnlyCollection<Layer> layers, string? compositionRoot)
+    {
+        var layered = facts.Annotations.Layers.Select(l => l.At.Project).ToHashSet();
+        var hasRoot = facts.Annotations.CompositionRoots.Length > 0;
+        foreach (var p in facts.Projects)
         {
-            var path = Path.Combine(facts.Root, facts.Projects.First(p => p.Name == project.Key).Dir, AssemblyFile);
-            if (!File.Exists(path)) File.WriteAllText(path, "");
-            Edit(path, unit =>
-            {
-                var eol = Eol(unit);
-                var lists = project.Select(v => Parse($"assembly: AcceptViolation(Rule.{v.RuleId}{(v.Symbol == project.Key ? "" : $", Target = {Literal(v.Symbol)}")})")
-                    .WithTrailingTrivia(SyntaxFactory.EndOfLine(eol)));
-                return AddUsing(unit.AddAttributeLists([.. lists]), eol);
-            });
+            var attributes = new List<string>();
+            if (!layered.Contains(p.Name) && layers.FirstOrDefault(l => l.Projects.Any(g => Metadata.Glob(g, p.Name))) is { } l)
+                attributes.Add($"Layer({Literal(l.Name)}, {l.Ring}" + (l.DisabledRules is { Length: > 0 } rules
+                    ? $", DisabledRules = new[] {{ {string.Join(", ", rules.Select(r => $"Rule.{r}"))} }})" : ")"));
+            if (!hasRoot && p.Name == compositionRoot) attributes.Add("CompositionRoot");
+            if (attributes.Count > 0) AppendAssembly(facts, p.Name, attributes);
         }
+    }
+
+    /// <summary>Appends <c>[assembly: …]</c> lists to the project's <see cref="AssemblyFile"/>, creating it when missing.</summary>
+    static void AppendAssembly(Facts facts, string project, IEnumerable<string> attributes)
+    {
+        var path = Path.Combine(facts.Root, facts.Projects.First(p => p.Name == project).Dir, AssemblyFile);
+        if (!File.Exists(path)) File.WriteAllText(path, "");
+        Edit(path, unit =>
+        {
+            var eol = Eol(unit);
+            return AddUsing(unit.AddAttributeLists([.. attributes.Select(a => Parse($"assembly: {a}").WithTrailingTrivia(SyntaxFactory.EndOfLine(eol)))]), eol);
+        });
     }
 
     public void Remove(Facts facts, IReadOnlyCollection<AcceptDecl> accepts)

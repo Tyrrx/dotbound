@@ -90,16 +90,16 @@ public static class Rules
         new(Rule.StaleAccept, "Model hygiene", "An [AcceptViolation] matches no current violation: the violation was fixed or the rule is disabled."),
     ];
 
-    public static List<Violation> Check(Facts f, ArchitectureConfig c, Rule[]? only = null) => Check(f, new Model(c, []), only);
+    public static List<Violation> Check(Facts f, ArchitectureConfig c, Rule[]? only = null) => Check(f, new Model(c, [], [], []), only);
 
     public static List<Violation> Check(Facts f, Model m, Rule[]? only = null)
     {
         var ix = new Index(f, m);
         IEnumerable<Violation> all =
         [
-            .. DependencyPointsOutward(f, m.Config), .. FrameworkInInnerLayer(f, m.Config), .. DependencyCycle(f), .. UnstableDependency(f), .. UseCaseLeaksFrameworkType(f, m.Config, ix), .. NewOutsideCompositionRoot(f, m.Config),
-            .. AggregateHeldByReference(f, m, ix), .. AnemicEntity(ix), .. ValueObjectWithoutValueSemantics(ix), .. DomainEventNotAFact(ix), .. RepositoryForNonRoot(ix), .. RepositoryMisplaced(m.Config, ix),
-            .. TechnicalNameInDomain(m.Config, ix), .. UndeclaredContextDependency(f, m, ix), .. Drift(f, m, ix),
+            .. DependencyPointsOutward(f, m), .. FrameworkInInnerLayer(f, m), .. DependencyCycle(f), .. UnstableDependency(f), .. UseCaseLeaksFrameworkType(m, ix), .. NewOutsideCompositionRoot(f, m),
+            .. AggregateHeldByReference(f, m, ix), .. AnemicEntity(ix), .. ValueObjectWithoutValueSemantics(ix), .. DomainEventNotAFact(ix), .. RepositoryForNonRoot(ix), .. RepositoryMisplaced(m, ix),
+            .. TechnicalNameInDomain(m, ix), .. UndeclaredContextDependency(f, m, ix), .. Drift(f, m, ix),
         ];
         return [.. all.Where(v => Reported(m, v) && (only is null || only.Contains(v.RuleId)))];
     }
@@ -107,7 +107,7 @@ public static class Rules
     /// <summary>False for rules disabled globally or for the violation's layer.</summary>
     static bool Reported(Model m, Violation v) =>
         !m.Config.DisabledRules.Contains(v.RuleId)
-        && !(v.Project is { } p && Metadata.LayerOf(m.Config, p)?.DisabledRules?.Contains(v.RuleId) == true);
+        && !(v.Project is { } p && Metadata.LayerOf(m, p)?.DisabledRules?.Contains(v.RuleId) == true);
 
     /// <summary>[AcceptViolation]s that hide nothing: no violation in <paramref name="raw"/> (rules run without accepts) has their rule and symbol.
     /// With <paramref name="only"/>, just the accepts for those rules are candidates.</summary>
@@ -129,13 +129,13 @@ public static class Rules
     public static List<Violation> Drift(Facts f, Model m) =>
         [.. Drift(f, m, new Index(f, m)).Where(v => !m.Config.DisabledRules.Contains(v.RuleId))];
 
-    static IEnumerable<Violation> Drift(Facts f, Model m, Index ix) => [.. ModelUnknownReference(f, m), .. ModelUnclassifiedType(m, ix), .. ModelUnlayeredProject(f, m.Config)];
+    static IEnumerable<Violation> Drift(Facts f, Model m, Index ix) => [.. ModelUnknownReference(f, m), .. ModelUnclassifiedType(m, ix), .. ModelUnlayeredProject(f, m)];
 
     static Violation At(Rule rule, Severity s, TypeFact t, string msg, string fix) => new(rule, s, t.File, t.Line, t.Fqn, msg, fix, t.Project);
-    static string? LayerName(ArchitectureConfig c, string project) => Metadata.LayerOf(c, project)?.Name;
+    static string? LayerName(Model c, string project) => Metadata.LayerOf(c, project)?.Name;
 
     // Dependency Rule: source dependencies point inward (lower ring = more inner).
-    static IEnumerable<Violation> DependencyPointsOutward(Facts f, ArchitectureConfig c)
+    static IEnumerable<Violation> DependencyPointsOutward(Facts f, Model c)
     {
         foreach (var p in f.Projects)
         foreach (var to in p.References)
@@ -150,12 +150,12 @@ public static class Rules
     }
 
     // Frameworks are details: keep configured namespaces out of inner layers.
-    static IEnumerable<Violation> FrameworkInInnerLayer(Facts f, ArchitectureConfig c)
+    static IEnumerable<Violation> FrameworkInInnerLayer(Facts f, Model c)
     {
         foreach (var r in f.Refs)
         {
             if (Metadata.LayerOf(c, r.FromProject) is not { } layer
-                || !c.ForbiddenNamespaces.TryGetValue(layer.Name, out var banned)
+                || !c.Config.ForbiddenNamespaces.TryGetValue(layer.Name, out var banned)
                 || !banned.Any(g => Metadata.Glob(g, r.ToNs))) continue;
             yield return new(Rule.FrameworkInInnerLayer, Severity.Error, r.File, r.Line, r.FromProject,
                 $"{layer.Name} code uses framework namespace {r.ToNs}.",
@@ -199,11 +199,11 @@ public static class Rules
     }
 
     // Data crossing boundaries: use cases speak DTOs, not framework/persistence types.
-    static IEnumerable<Violation> UseCaseLeaksFrameworkType(Facts f, ArchitectureConfig c, Index ix)
+    static IEnumerable<Violation> UseCaseLeaksFrameworkType(Model c, Index ix)
     {
         foreach (var t in ix.OfKind(ElementKind.UseCase))
         {
-            if (LayerName(c, t.Project) is not { } layer || !c.ForbiddenNamespaces.TryGetValue(layer, out var banned)) continue;
+            if (LayerName(c, t.Project) is not { } layer || !c.Config.ForbiddenNamespaces.TryGetValue(layer, out var banned)) continue;
             foreach (var s in t.SignatureTypes.Where(s => banned.Any(g => Metadata.Glob(g, s))))
                 yield return At(Rule.UseCaseLeaksFrameworkType, Severity.Warning, t, $"Use case {t.Name} exposes {s} in its public signature.",
                     "Accept and return plain request/response DTOs.");
@@ -211,15 +211,15 @@ public static class Rules
     }
 
     // Main as plugin: only the composition root wires Infrastructure types with new.
-    static IEnumerable<Violation> NewOutsideCompositionRoot(Facts f, ArchitectureConfig c)
+    static IEnumerable<Violation> NewOutsideCompositionRoot(Facts f, Model c)
     {
-        if (c.CompositionRoot is null) yield break;
+        if (c.CompositionRoots.Length == 0) yield break;
         foreach (var n in f.Creations)
         {
-            if (n.FromProject == c.CompositionRoot || LayerName(c, n.ToProject) != "Infrastructure"
+            if (c.CompositionRoots.Contains(n.FromProject) || LayerName(c, n.ToProject) != "Infrastructure"
                                                    || LayerName(c, n.FromProject) == "Infrastructure") continue;
             yield return new(Rule.NewOutsideCompositionRoot, Severity.Warning, n.File, n.Line, n.FromType,
-                $"{n.FromType} instantiates Infrastructure type {n.ToType} outside the composition root ({c.CompositionRoot}).",
+                $"{n.FromType} instantiates Infrastructure type {n.ToType} outside the composition root ({string.Join(", ", c.CompositionRoots)}).",
                 "Depend on an interface and let the composition root construct the implementation.", n.FromProject);
         }
     }
@@ -278,7 +278,7 @@ public static class Rules
                 "Load and save through the aggregate root; remove the repository for inner entities.");
     }
 
-    static IEnumerable<Violation> RepositoryMisplaced(ArchitectureConfig c, Index ix)
+    static IEnumerable<Violation> RepositoryMisplaced(Model c, Index ix)
     {
         foreach (var t in ix.OfKind(ElementKind.Repository))
         {
@@ -292,7 +292,7 @@ public static class Rules
         }
     }
 
-    static IEnumerable<Violation> TechnicalNameInDomain(ArchitectureConfig c, Index ix)
+    static IEnumerable<Violation> TechnicalNameInDomain(Model c, Index ix)
     {
         foreach (var t in ix.Types.Values.Where(t => !t.IsNested && LayerName(c, t.Project) == "Domain" && Naming.IsVague(t.Name)))
             yield return At(Rule.TechnicalNameInDomain, Severity.Warning, t, $"{t.Name} is a technical name in the domain layer.",
@@ -327,26 +327,23 @@ public static class Rules
     static IEnumerable<Violation> ModelUnknownReference(Facts f, Model m)
     {
         foreach (var p in m.Problems ?? []) yield return p;
-        if (m.Config.CompositionRoot is { } root && f.Projects.All(p => p.Name != root))
-            yield return new(Rule.ModelUnknownReference, Severity.Error, $"{Metadata.Dir}/architecture.json", null, root,
-                $"compositionRoot {root} is not a project in the solution.", "Fix compositionRoot in architecture.json.");
     }
 
     static IEnumerable<Violation> ModelUnclassifiedType(Model m, Index ix)
     {
         if (m.Contexts.Length == 0) yield break;
         foreach (var t in ix.Types.Values.Where(t => t is { IsPublic: true, IsNested: false, IsStatic: false }
-                                                     && t.Kind is not ("enum" or "delegate") && LayerName(m.Config, t.Project) == "Domain"
+                                                     && t.Kind is not ("enum" or "delegate") && LayerName(m, t.Project) == "Domain"
                                                      && !t.Bases.Contains("System.Exception") && !ix.Classified.ContainsKey(t.Fqn)))
             yield return At(Rule.ModelUnclassifiedType, Severity.Error, t, $"Public domain type {t.Fqn} is not in the model.",
                 "Classify it with set_classification, which adds the role attribute (see the classify prompt).");
     }
 
-    static IEnumerable<Violation> ModelUnlayeredProject(Facts f, ArchitectureConfig c)
+    static IEnumerable<Violation> ModelUnlayeredProject(Facts f, Model m)
     {
-        foreach (var p in f.Projects.Where(p => Metadata.LayerOf(c, p.Name) is null))
-            yield return new(Rule.ModelUnlayeredProject, Severity.Error, $"{Metadata.Dir}/architecture.json", null, p.Name,
-                $"Project {p.Name} is in no layer.", "Add the project (or a glob matching it) to a layer with set_config.");
+        foreach (var p in f.Projects.Where(p => Metadata.LayerOf(m, p.Name) is null))
+            yield return new(Rule.ModelUnlayeredProject, Severity.Error, Metadata.AnnotationsPath(p), null, p.Name,
+                $"Project {p.Name} is in no layer.", "Add [assembly: Layer(name, ring)] to the project, declared like the layer's other projects.", p.Name);
     }
 
     static readonly int[] CaBands = [0, 2, 3, 5, 6, 8, 9, 10];
@@ -358,14 +355,14 @@ public static class Rules
         var failed = new List<string>();
         int Row(bool ok, string name) { if (!ok) failed.Add(name); return ok ? 1 : 0; }
         var ix = new Index(f, m);
-        var layered = f.Projects.Any(p => Metadata.LayerOf(m.Config, p.Name) is not null);
+        var layered = f.Projects.Any(p => Metadata.LayerOf(m, p.Name) is not null);
 
         var ca = layered ? CaBands[
             Row(Clean(Rule.DependencyPointsOutward), "DependencyPointsOutward dependencies point inward") + Row(Clean(Rule.FrameworkInInnerLayer), "FrameworkInInnerLayer frameworks confined to outer layers")
                                                                    + Row(Clean(Rule.DependencyCycle), "DependencyCycle no dependency cycles") + Row(Clean(Rule.UnstableDependency), "UnstableDependency depend toward stability")
                                                                    + Row(Clean(Rule.UseCaseLeaksFrameworkType), "UseCaseLeaksFrameworkType use cases speak DTOs") + Row(Clean(Rule.NewOutsideCompositionRoot), "NewOutsideCompositionRoot composition root wires infrastructure")
-                                                                   + Row(m.Config.CompositionRoot is not null, "composition root configured")] : 0;
-        if (!layered) failed.Add("no project matches a layer: fix layers in architecture.json");
+                                                                   + Row(m.CompositionRoots.Length > 0, "composition root configured")] : 0;
+        if (!layered) failed.Add("no project declares a layer: add [assembly: Layer] attributes");
 
         var cores = m.Contexts.Where(c => c.Subdomain == Subdomain.Core).ToList();
         var aggregates = m.Contexts.SelectMany(c => c.Aggregates).ToList();

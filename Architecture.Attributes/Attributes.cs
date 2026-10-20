@@ -3,7 +3,7 @@ using System.Diagnostics;
 
 // The architecture model of a solution, written next to the code it describes. dotnet-architecture-mcp reads these attributes
 // from source with Roslyn. [Conditional] keeps them out of the compiled assemblies: they cost nothing at runtime.
-// Solution-wide settings (layers, forbidden namespaces, context map, decisions) live in .architecture/architecture.json.
+// Solution-wide settings (forbidden namespaces, globally disabled rules, context map, decisions) live in .architecture/architecture.json.
 namespace Architecture;
 
 public enum Subdomain { Core, Supporting, Generic }
@@ -83,6 +83,21 @@ public enum Rule
     ModelUnknownReference, ModelUnclassifiedType, ModelUnlayeredProject,
     StaleAccept,
 }
+
+/// <summary>Puts the project into a layer. Every project of a layer declares the same <paramref name="name"/>, <paramref name="ring"/>
+/// (0 is the innermost) and <see cref="DisabledRules"/>.</summary>
+[Conditional("ARCHITECTURE_ANNOTATIONS"), AttributeUsage(AttributeTargets.Assembly)]
+public sealed class LayerAttribute(string name, int ring) : Attribute
+{
+    public string Name { get; } = name;
+    public int Ring { get; } = ring;
+    /// <summary>Rules not reported for code in this layer, e.g. NewOutsideCompositionRoot for tests. Model drift rules cannot be disabled.</summary>
+    public Rule[]? DisabledRules { get; set; }
+}
+
+/// <summary>Marks the project that wires the application together; it may instantiate Infrastructure types.</summary>
+[Conditional("ARCHITECTURE_ANNOTATIONS"), AttributeUsage(AttributeTargets.Assembly)]
+public sealed class CompositionRootAttribute : Attribute;
 
 /// <summary>Accepted debt: violations of <paramref name="rule"/> on this type (or, on the assembly, on <see cref="Target"/>
 /// or the project itself) are not reported by default.</summary>

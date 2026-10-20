@@ -2,14 +2,13 @@ using System.Text.RegularExpressions;
 
 namespace Core;
 
+/// <summary>A layer as declared by the [assembly: Layer] attributes; <paramref name="Projects"/> are project names, or globs in <see cref="Metadata.DefaultLayers"/>.</summary>
 /// <param name="DisabledRules">Rules not reported for code in this layer (e.g. NewOutsideCompositionRoot for tests). Drift rules cannot be disabled per layer.</param>
 public sealed record Layer(string Name, int Ring, string[] Projects, Rule[]? DisabledRules = null);
 
 public sealed record ArchitectureConfig(
     int SchemaVersion,
     string Solution,
-    string? CompositionRoot,
-    Layer[] Layers,
     Dictionary<string, string[]> ForbiddenNamespaces,
     Rule[] DisabledRules,
     Dictionary<string, Relation[]>? ContextMap = null);
@@ -35,13 +34,18 @@ public sealed record ContextPatch(string Name, Subdomain? Subdomain = null, stri
 
 public sealed record ClassificationEntry(string Symbol, string Context, ElementKind Kind);
 
-/// <summary>The architecture model the rules need: architecture.json plus the contexts materialized from the attributes.</summary>
+/// <summary>The architecture model the rules need: architecture.json plus the layers, composition roots and contexts materialized from the attributes.</summary>
 /// <param name="Problems">ModelUnknownReference drift found while materializing (unresolved names and typeof arguments).</param>
-public sealed record Model(ArchitectureConfig Config, BoundedContext[] Contexts, Violation[]? Problems = null);
+public sealed record Model(ArchitectureConfig Config, Layer[] Layers, string[] CompositionRoots, BoundedContext[] Contexts, Violation[]? Problems = null);
 
 public static class Metadata
 {
     public const string Dir = ".architecture";
+    /// <summary>Holds a project's assembly-level architecture attributes, created next to the project file when needed.</summary>
+    public const string AnnotationsFile = "ArchitectureAnnotations.cs";
+
+    /// <summary>The project's <see cref="AnnotationsFile"/>, relative to the solution directory.</summary>
+    public static string AnnotationsPath(ProjectFact p) => p.Dir is "" or "." ? AnnotationsFile : $"{p.Dir}/{AnnotationsFile}";
 
     public static string Fingerprint(Violation v) => $"{v.RuleId}|{v.File}|{v.Symbol}|{v.Message}";
 
@@ -53,8 +57,17 @@ public static class Metadata
     public static bool Glob(string pattern, string text) =>
         Regex.IsMatch(text, "^" + Regex.Escape(pattern).Replace("\\*", ".*") + "$");
 
-    public static Layer? LayerOf(ArchitectureConfig c, string project) =>
-        c.Layers.FirstOrDefault(l => l.Projects.Any(g => Glob(g, project)));
+    public static Layer? LayerOf(Model m, string project) => m.Layers.FirstOrDefault(l => l.Projects.Contains(project));
+
+    /// <summary>The layers init_metadata declares, by project-name glob, and the projects that may be the composition root.</summary>
+    public static readonly Layer[] DefaultLayers =
+    [
+        new("Domain", 0, ["*.Domain"]),
+        new("Application", 1, ["*.Application"]),
+        new("Infrastructure", 2, ["*.Infrastructure"]),
+        new("Presentation", 2, ["*.Api", "*.Web", "*.UI", "*.Presentation"]),
+        new("Tests", 3, ["*.Tests", "*.Test", "*.Specs"], [Rule.NewOutsideCompositionRoot]),
+    ];
 
     /// <summary>Applies a patch to the stored context (null for a new one): entries are replaced or appended by key, Remove drops keys.</summary>
     public static BoundedContext Merge(BoundedContext? old, ContextPatch p)
@@ -128,7 +141,7 @@ public static class Metadata
         var a = f.Annotations;
         var problems = new List<Violation>();
         void Bad(Site at, string symbol, string msg, string fix) => problems.Add(new(Rule.ModelUnknownReference, Severity.Error, at.File, at.Line, symbol, msg, fix, at.Project));
-        void BadJson(string symbol, string msg) => problems.Add(new(Rule.ModelUnknownReference, Severity.Error, $"{Dir}/architecture.json", null, symbol, msg, "Fix contextMap with set_config."));
+        void BadJson(string symbol, string msg, string section) => problems.Add(new(Rule.ModelUnknownReference, Severity.Error, $"{Dir}/architecture.json", null, symbol, msg, $"Fix {section} with set_config."));
 
         foreach (var e in a.Errors) Bad(e.At, e.Symbol, e.Message, "Point the attribute at an existing source type or remove the argument.");
         var known = f.Types.Select(t => t.Fqn).ToHashSet();
@@ -178,12 +191,26 @@ public static class Metadata
 
         var map = config.ContextMap ?? [];
         foreach (var name in map.Keys.Concat(map.Values.SelectMany(r => r).Select(r => r.To)).Where(n => !declared.ContainsKey(n)).Distinct())
-            BadJson(name, $"contextMap names context {name}, which is not declared.");
+            BadJson(name, $"contextMap names context {name}, which is not declared.", "contextMap");
         foreach (var via in map.Values.SelectMany(r => r).Select(r => r.Via).OfType<string>().Where(v => !known.Contains(v)).Distinct())
-            BadJson(via, $"contextMap names {via} as the relation's translation type, which is not a type in the solution.");
+            BadJson(via, $"contextMap names {via} as the relation's translation type, which is not a type in the solution.", "contextMap");
+
+        var layers = new List<Layer>();
+        foreach (var g in a.Layers.GroupBy(l => l.Name))
+        {
+            var first = g.First();
+            foreach (var d in g.Where(d => d.Ring != first.Ring || !d.DisabledRules.Order().SequenceEqual(first.DisabledRules.Order())))
+                Bad(d.At, d.Name, $"Layer {d.Name} is declared with a different ring or disabled rules than at {first.At.File}:{first.At.Line}.",
+                    "Declare the layer the same way in every project.");
+            foreach (var d in g.Where(d => d.DisabledRules.Any(Rules.DriftRules.Contains)))
+                Bad(d.At, d.Name, $"Layer {d.Name} disables a model drift rule.", "Remove it from DisabledRules and repair the model instead.");
+            layers.Add(new(g.Key, first.Ring, [.. g.Select(d => d.At.Project).Distinct()], first.DisabledRules.Length == 0 ? null : first.DisabledRules));
+        }
+        foreach (var name in config.ForbiddenNamespaces.Keys.Where(k => layers.All(l => l.Name != k)))
+            BadJson(name, $"forbiddenNamespaces names layer {name}, which no project declares.", "forbiddenNamespaces");
 
         var contexts = declared.Values.OrderBy(d => d.Name, StringComparer.Ordinal).Select(d => new BoundedContext(d.Name, d.Subdomain, d.Vision, d.Namespaces,
             [.. aggregates[d.Name]], [.. elements[d.Name]], [.. glossary[d.Name]], map.GetValueOrDefault(d.Name) ?? [])).ToArray();
-        return new(config, contexts, [.. problems]);
+        return new(config, [.. layers], [.. a.CompositionRoots.Select(s => s.Project).Distinct()], contexts, [.. problems]);
     }
 }

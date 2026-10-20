@@ -34,7 +34,7 @@ public class RuleTests
         // X -> A -> B -> {C, D}: I(A)=0.5 but I(B)=0.67
         ProjectFact P(string n, params string[] refs) => new(n, refs, 1, 0);
         var f = new Facts("/x/s.slnx", [P("X", "A"), P("A", "B"), P("B", "C", "D"), P("C"), P("D")], [], [], [], [], [], Annotations.None);
-        var v = Assert.Single(Rules.Check(f, new ArchitectureConfig(1, "", null, [], [], []), [Rule.UnstableDependency]));
+        var v = Assert.Single(Rules.Check(f, new ArchitectureConfig(1, "", [], []), [Rule.UnstableDependency]));
         Assert.Equal("A -> B", v.Symbol);
     }
 
@@ -53,10 +53,10 @@ public class RuleTests
                 Role("App.Sales.Refund", "P", "Billing"),        // named explicitly, wins over the namespace
                 Role("R.Loose", "R"),                            // nothing to infer from
                 Role("R.Lost", "R", "Shipping"),                 // names an undeclared context
-            ], [], [], []);
+            ], [], [], [], [], []);
         var f = new Facts("/x/s.slnx", [], [], [T("App.Sales.Order", "P"), T("Q.Invoice", "Q"), T("App.Sales.Refund", "P"), T("R.Loose", "R"), T("R.Lost", "R")],
             [], [], [], notes);
-        var m = Metadata.Materialize(f, new ArchitectureConfig(1, "", null, [], [], []));
+        var m = Metadata.Materialize(f, new ArchitectureConfig(1, "", [], []));
         string[] In(string c) => [.. m.Contexts.Single(x => x.Name == c).Elements.Select(e => e.Symbol)];
         Assert.Equal(["App.Sales.Order"], In("Sales"));
         Assert.Equal(["Q.Invoice", "App.Sales.Refund"], In("Billing"));
@@ -96,11 +96,27 @@ public class RuleTests
     {
         var (f, m) = await Fixture.Load("Dd");
         var hit = Rules.Check(f, m, [Rule.NewOutsideCompositionRoot]);
-        var layer = Metadata.LayerOf(m.Config, hit.First().Project!)!;
-        var exempt = m with { Config = m.Config with { Layers = [.. m.Config.Layers.Select(l => l.Name == layer.Name ? l with { DisabledRules = [Rule.NewOutsideCompositionRoot] } : l)] } };
+        var layer = Metadata.LayerOf(m, hit.First().Project!)!;
+        var exempt = m with { Layers = [.. m.Layers.Select(l => l.Name == layer.Name ? l with { DisabledRules = [Rule.NewOutsideCompositionRoot] } : l)] };
         var left = Rules.Check(f, exempt, [Rule.NewOutsideCompositionRoot]);
-        Assert.DoesNotContain(left, v => Metadata.LayerOf(m.Config, v.Project!)?.Name == layer.Name);
-        Assert.Equal(hit.Count(v => Metadata.LayerOf(m.Config, v.Project!)?.Name != layer.Name), left.Count);
+        Assert.DoesNotContain(left, v => Metadata.LayerOf(m, v.Project!)?.Name == layer.Name);
+        Assert.Equal(hit.Count(v => Metadata.LayerOf(m, v.Project!)?.Name != layer.Name), left.Count);
+    }
+
+    [Fact]
+    public void Layers_declared_inconsistently_are_drift()
+    {
+        Site At(string project) => new(project, project + "/ArchitectureAnnotations.cs", 2);
+        var notes = Annotations.None with
+        {
+            Layers = [new("Domain", 0, [], At("A")), new("Domain", 1, [], At("B")), new("Tests", 3, [Rule.ModelUnclassifiedType], At("T"))],
+        };
+        var f = new Facts("/x/s.slnx", [new("A", [], 0, 0, "A"), new("B", [], 0, 0, "B"), new("T", [], 0, 0, "T")], [], [], [], [], [], notes);
+        var m = Metadata.Materialize(f, new ArchitectureConfig(1, "", new() { ["Application"] = ["X*"] }, []));
+        Assert.Equal(["A", "B"], m.Layers.Single(l => l.Name == "Domain").Projects);
+        // a ring that differs from the first declaration, a disabled drift rule, a forbiddenNamespaces key no project declares
+        Assert.Equal([(".architecture/architecture.json", "Application"), ("B/ArchitectureAnnotations.cs", "Domain"), ("T/ArchitectureAnnotations.cs", "Tests")],
+            Rules.Drift(f, m).Select(v => (v.File!, v.Symbol)).Order());
     }
 
     [Fact]

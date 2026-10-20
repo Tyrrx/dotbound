@@ -19,7 +19,7 @@ public static class Suggest
             {
                 if (scope is not null && !(Metadata.Glob(scope, t.Project) || Metadata.Glob(scope, t.Namespace) || Metadata.Glob(scope, t.Fqn))) continue;
                 if (!includeClassified && ix.Classified.ContainsKey(t.Fqn)) continue;
-                var layer = Metadata.LayerOf(m.Config, t.Project)?.Name;
+                var layer = Metadata.LayerOf(m, t.Project)?.Name;
                 Suggestion S(ElementKind k, double c, string why) => new(t.Fqn, k, layer, c, why);
 
                 if (t.Name.EndsWith("Repository")) yield return S(ElementKind.Repository, 0.9, "name ends with Repository");
@@ -33,7 +33,7 @@ public static class Suggest
                 else if (new[] { "Dto", "Request", "Response", "ViewModel" }.Any(t.Name.EndsWith))
                     yield return S(ElementKind.Dto, 0.7, "name marks a data transfer object");
                 else if (layer == "Infrastructure" && t.Kind == "class" && !t.IsAbstract
-                         && t.Bases.FirstOrDefault(b => ix.Types.TryGetValue(b, out var i) && Metadata.LayerOf(m.Config, i.Project) is { Ring: < 2 }) is { } port)
+                         && t.Bases.FirstOrDefault(b => ix.Types.TryGetValue(b, out var i) && Metadata.LayerOf(m, i.Project) is { Ring: < 2 }) is { } port)
                     yield return S(ElementKind.Adapter, 0.6, $"infrastructure class implementing inner-layer {port}");
                 else if (layer == "Application" && t.Kind == "interface") yield return S(ElementKind.Port, 0.5, "interface owned by the application layer");
                 else if (layer == "Domain")

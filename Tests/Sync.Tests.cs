@@ -88,10 +88,9 @@ public class SyncTests
         Edit(root, "Clean.slnx", s => s.Replace("</Solution>", "  <Project Path=\"Clean.Reporting/Clean.Reporting.csproj\" />\n</Solution>"));
 
         var fix = Assert.Single((await t.ValidateModel(Ct)).Fixes);
-        Assert.Equal((Rule.ModelUnlayeredProject, "set_config"), (fix.RuleId, fix.Tool));
-        var cfg = new JsonModelStore().LoadConfig(root)!;
-        var status = await t.SetConfig(cfg with { Layers = [.. cfg.Layers, new Layer("Reporting", 2, ["*.Reporting"])] }, Ct);
-        Assert.Contains("Model in sync", status);
+        Assert.Equal((Rule.ModelUnlayeredProject, "edit_code", "Clean.Reporting/ArchitectureAnnotations.cs"), (fix.RuleId, fix.Tool, fix.At));
+        File.WriteAllText(Path.Combine(root, fix.At!), "using Architecture;\n[assembly: Layer(\"Reporting\", 2)]\n");
+        Assert.True((await t.ValidateModel(Ct)).InSync);
         await t.CheckArchitecture(ct: Ct);
     }
 }

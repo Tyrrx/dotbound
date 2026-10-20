@@ -1,4 +1,4 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup><TargetFramework>net11.0</TargetFramework><ImplicitUsings>enable</ImplicitUsings><Nullable>enable</Nullable></PropertyGroup>
-  <ItemGroup><ProjectReference Include="../Dd.Domain/Dd.Domain.csproj" /><ProjectReference Include="../Dd.Application/Dd.Application.csproj" /><ProjectReference Include="../Dd.Infrastructure/Dd.Infrastructure.csproj" /></ItemGroup>
+  <ItemGroup><ProjectReference Include="../../../../Architecture.Attributes/Architecture.Attributes.csproj" /><ProjectReference Include="../Dd.Domain/Dd.Domain.csproj" /><ProjectReference Include="../Dd.Application/Dd.Application.csproj" /><ProjectReference Include="../Dd.Infrastructure/Dd.Infrastructure.csproj" /></ItemGroup>
 </Project>

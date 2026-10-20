@@ -96,7 +96,9 @@ public static class FactExtractor
         public readonly List<TermDecl> Terms = [];
         public readonly List<AcceptDecl> Accepted = [];
         public readonly List<AnnotationError> Errors = [];
-        public Annotations ToAnnotations() => new([.. Contexts], [.. Roles], [.. Terms], [.. Accepted], [.. Errors]);
+        public readonly List<LayerDecl> Layers = [];
+        public readonly List<Site> CompositionRoots = [];
+        public Annotations ToAnnotations() => new([.. Contexts], [.. Roles], [.. Terms], [.. Accepted], [.. Errors], [.. Layers], [.. CompositionRoots]);
     }
 
     /// <summary>Reads one attribute if it is an architecture attribute (namespace <c>Architecture</c>); <paramref name="type"/> is null on the assembly.</summary>
@@ -121,6 +123,14 @@ public static class FactExtractor
         string? Type(TypedConstant? v) => v is { Value: ITypeSymbol { TypeKind: not TypeKind.Error } t } ? Fmt(t) : null;
         string[] Types(TypedConstant? v) => v is { Kind: TypedConstantKind.Array, IsNull: false } x ? [.. x.Values.Select(e => Type(e)).OfType<string>()] : [];
         var self = type is null ? null : Fmt(type);
+        // by member name, not value: the user's attributes version may order the enum differently
+        Rule? RuleOf(TypedConstant c)
+        {
+            var member = (c.Type as INamedTypeSymbol)?.GetMembers().OfType<IFieldSymbol>().FirstOrDefault(x => Equals(x.ConstantValue, c.Value))?.Name;
+            if (Enum.TryParse<Rule>(member, out var rule)) return rule;
+            acc.Errors.Add(new(member ?? $"{c.Value}", $"[{name}] names rule {member ?? $"{c.Value}"}, which this tool does not know.", at));
+            return null;
+        }
 
         switch (name)
         {
@@ -130,12 +140,15 @@ public static class FactExtractor
             case "GlossaryTerm" when Pos(0) is { } term:
                 acc.Terms.Add(new(term, Pos(1) ?? "", Str(Arg("Context")), [.. self is null ? [] : new[] { self }, .. Types(Arg("Symbols"))], self, at));
                 break;
-            // by member name, not value: the user's attributes version may order the enum differently
-            case "AcceptViolation" when ctor is [{ Kind: TypedConstantKind.Enum, Type: INamedTypeSymbol e } c]:
-                var member = e.GetMembers().OfType<IFieldSymbol>().FirstOrDefault(x => Equals(x.ConstantValue, c.Value))?.Name;
-                if (Enum.TryParse<Rule>(member, out var rule))
-                    acc.Accepted.Add(new(rule, Str(Arg("Target")) ?? self ?? project, Str(Arg("Justification")), at));
-                else acc.Errors.Add(new(member ?? $"{c.Value}", $"[AcceptViolation] names rule {member ?? $"{c.Value}"}, which this tool does not know.", at));
+            case "AcceptViolation" when ctor is [{ Kind: TypedConstantKind.Enum } c]:
+                if (RuleOf(c) is { } rule) acc.Accepted.Add(new(rule, Str(Arg("Target")) ?? self ?? project, Str(Arg("Justification")), at));
+                break;
+            case "Layer" when self is null && Pos(0) is { } layer && ctor.Length == 2 && ctor[1].Value is int ring:
+                var disabled = Arg("DisabledRules") is { Kind: TypedConstantKind.Array, IsNull: false } d ? d.Values.Select(RuleOf).OfType<Rule>().ToArray() : [];
+                acc.Layers.Add(new(layer, ring, disabled, at));
+                break;
+            case "CompositionRoot" when self is null:
+                acc.CompositionRoots.Add(at);
                 break;
             case var role when self is not null && Roles.TryGetValue(role, out var kind):
                 acc.Roles.Add(new(self, kind, Pos(0), Types(Arg("Members")), Strs(Arg("Invariants")), Types(Arg("Events")), Type(Arg("Repository")), at));

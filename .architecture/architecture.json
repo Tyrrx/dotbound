@@ -1,47 +1,6 @@
 {
   "schemaVersion": 1,
   "solution": "../dotnet-architecture-mcp.slnx",
-  "compositionRoot": "Mcp",
-  "layers": [
-    {
-      "name": "Domain",
-      "ring": 0,
-      "projects": [
-        "Core"
-      ]
-    },
-    {
-      "name": "Application",
-      "ring": 1,
-      "projects": [
-        "Application"
-      ]
-    },
-    {
-      "name": "Infrastructure",
-      "ring": 2,
-      "projects": [
-        "Infrastructure"
-      ]
-    },
-    {
-      "name": "Presentation",
-      "ring": 2,
-      "projects": [
-        "Mcp"
-      ]
-    },
-    {
-      "name": "Tests",
-      "ring": 3,
-      "projects": [
-        "Tests"
-      ],
-      "disabledRules": [
-        "NewOutsideCompositionRoot"
-      ]
-    }
-  ],
   "forbiddenNamespaces": {
     "Domain": [
       "Microsoft.CodeAnalysis*",
