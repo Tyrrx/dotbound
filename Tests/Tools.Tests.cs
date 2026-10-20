@@ -64,12 +64,12 @@ public class ToolTests
     public async Task Set_config_rejects_unknown_or_drift_rules_per_layer()
     {
         var (t, root) = await Open("Clean");
-        var cfg = Metadata.Load(root)!;
+        var cfg = ModelStore.Load(root)!;
         Layer[] With(string rule) => [.. cfg.Layers.Select((l, i) => i == 0 ? l with { DisabledRules = [rule] } : l)];
         Assert.Contains("CA06", (await Assert.ThrowsAsync<McpException>(() => t.SetConfig(cfg with { Layers = With("CA06") }, Ct))).Message);
         await Assert.ThrowsAsync<McpException>(() => t.SetConfig(cfg with { Layers = With("META002") }, Ct));
         await t.SetConfig(cfg with { Layers = With("CA006") }, Ct);
-        Assert.Equal(["CA006"], Metadata.Load(root)!.Layers[0].DisabledRules!);
+        Assert.Equal(["CA006"], ModelStore.Load(root)!.Layers[0].DisabledRules!);
     }
 
     [Fact]
@@ -77,11 +77,11 @@ public class ToolTests
     {
         var (t, root) = await Open("Clean", metadata: false);
         Assert.Contains("Created", await t.InitMetadata(Ct));
-        Assert.Equal("Clean.Api", Metadata.Load(root)!.CompositionRoot);
-        Assert.Equal(["CA006"], Metadata.Load(root)!.Layers.Single(l => l.Name == "Tests").DisabledRules!);
-        File.WriteAllText(Metadata.ConfigPath(root), File.ReadAllText(Metadata.ConfigPath(root)) + " ");
+        Assert.Equal("Clean.Api", ModelStore.Load(root)!.CompositionRoot);
+        Assert.Equal(["CA006"], ModelStore.Load(root)!.Layers.Single(l => l.Name == "Tests").DisabledRules!);
+        File.WriteAllText(ModelStore.ConfigPath(root), File.ReadAllText(ModelStore.ConfigPath(root)) + " ");
         Assert.Contains("already exists", await t.InitMetadata(Ct));
-        Assert.EndsWith(" ", File.ReadAllText(Metadata.ConfigPath(root)));
+        Assert.EndsWith(" ", File.ReadAllText(ModelStore.ConfigPath(root)));
     }
 
     [Fact]
@@ -103,7 +103,7 @@ public class ToolTests
         Assert.Contains("drift item(s) left", await t.UpsertContext(new("Ordering", Subdomain.Core, null, ["Clean.Domain.Ordering*"], [], [], [], []), Ct));
         Assert.Contains("Model in sync", await t.SetClassification([.. suggestions.Select(s => new ClassificationEntry(s.Symbol, "Ordering", s.Kind!.Value))], Ct));
         Assert.Empty(await t.SuggestClassification(ct: Ct));
-        Assert.Equal(7, Metadata.LoadContexts(root).Single().Elements.Length);
+        Assert.Equal(7, ModelStore.LoadContexts(root).Single().Elements.Length);
         Assert.Equal(0, (await t.CheckArchitecture(details: true, ct: Ct)).Violations.Count(v => v.Severity == Severity.Error));
     }
 
@@ -111,13 +111,13 @@ public class ToolTests
     public async Task Upsert_merges_by_key_and_keeps_omitted_fields()
     {
         var (t, root) = await Open("Clean");
-        BoundedContext Ordering() => Metadata.LoadContexts(root).Single(c => c.Name == "Ordering");
+        BoundedContext Ordering() => ModelStore.LoadContexts(root).Single(c => c.Name == "Ordering");
         var before = Ordering();
         await t.UpsertContext(new("Ordering", Relations: [new("Billing", ContextPattern.CustomerSupplier, null)]), Ct);
         await t.UpsertContext(new("Ordering", Relations: [new("Shipping", ContextPattern.Conformist, null)]), Ct);
         await t.UpsertContext(new("Ordering", Relations: [new("Billing", ContextPattern.Partnership, null)]), Ct);
         var after = Ordering();
-        string J(BoundedContext c) => JsonSerializer.Serialize(c, Metadata.Json);
+        string J(BoundedContext c) => JsonSerializer.Serialize(c, ModelStore.Json);
         Assert.Equal(J(before with { Relations = [new("Billing", ContextPattern.Partnership, null), new("Shipping", ContextPattern.Conformist, null)] }), J(after));
         await t.UpsertContext(new("Ordering", Remove: ["Billing"]), Ct);
         Assert.Equal("Shipping", Assert.Single(Ordering().Relations).To);
@@ -131,7 +131,7 @@ public class ToolTests
         var (t, root) = await Open("Clean");
         await t.UpsertContext(new("Billing", Subdomain.Supporting, null, [], [], [], [], []), Ct);
         await t.SetClassification([new("Clean.Domain.Ordering.Money", "Billing", ElementKind.ValueObject)], Ct);
-        var contexts = Metadata.LoadContexts(root).ToDictionary(c => c.Name);
+        var contexts = ModelStore.LoadContexts(root).ToDictionary(c => c.Name);
         Assert.DoesNotContain(contexts["Ordering"].Elements, e => e.Symbol.EndsWith(".Money"));
         Assert.Contains(contexts["Billing"].Elements, e => e.Symbol.EndsWith(".Money"));
     }
@@ -194,7 +194,7 @@ public class ToolTests
         await Repair(t, root);
         await t.BaselineViolations(["CA001"], Ct);
         await t.BaselineViolations(["CA002"], Ct);
-        var kept = Metadata.LoadBaseline(root);
+        var kept = ModelStore.LoadBaseline(root);
         Assert.Contains(kept, x => x.StartsWith("CA001|"));
         Assert.Contains(kept, x => x.StartsWith("CA002|"));
         Assert.DoesNotContain((await t.CheckArchitecture(details: true, ct: Ct)).Violations, v => v.RuleId is "CA001" or "CA002");

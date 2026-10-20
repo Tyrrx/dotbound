@@ -50,7 +50,7 @@ public sealed class SolutionSession : IDisposable
                 foreach (var file in changed)
                 foreach (var id in _sln.GetDocumentIdsWithFilePath(file))
                     _sln = _sln.WithDocumentText(id, SourceText.From(await File.ReadAllTextAsync(file, ct)));
-                Facts = await Facts.FromSolutionAsync(_sln, _diags, ct);
+                Facts = await FactExtractor.FromSolutionAsync(_sln, _diags, ct);
                 _stamps = now;
             }
             return Facts!;
@@ -58,7 +58,7 @@ public sealed class SolutionSession : IDisposable
         finally { _lock.Release(); }
     }
 
-    public Model? LoadModel(Facts f) => Metadata.LoadModel(f.Root);
+    public Model? LoadModel(Facts f) => ModelStore.LoadModel(f.Root);
 
     public Model RequireModel(Facts f) =>
         LoadModel(f) ?? throw new McpException("No architecture model yet; call init_metadata first.");
@@ -81,7 +81,7 @@ public sealed class SolutionSession : IDisposable
         var diags = _diags;
         _ws.RegisterWorkspaceFailedHandler(e => diags.Add($"{e.Diagnostic.Kind}: {e.Diagnostic.Message}"));
         _sln = await _ws.OpenSolutionAsync(path, cancellationToken: ct);
-        Facts = await Facts.FromSolutionAsync(_sln, _diags, ct);
+        Facts = await FactExtractor.FromSolutionAsync(_sln, _diags, ct);
         _stamps = Stamp(_sln);
     }
 

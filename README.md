@@ -44,6 +44,8 @@ To validate even when the agent does not call the server, add a Claude Code Stop
 ```
 Schemas: resource `arch://schema`. Rule catalogue: resource `arch://rules`.
 
+This repo models itself the same way: `Core` (rules and model, no packages) ← `Infrastructure` (Roslyn, JSON store) ← `Mcp` (composition root). See `.architecture/` and check it with `dotnet run --project Mcp -- check dotnet-architecture-mcp.slnx`.
+
 ## Tools
 | Tool | Purpose |
 |---|---|

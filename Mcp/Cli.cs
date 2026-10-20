@@ -39,9 +39,9 @@ public static class Cli
     /// <summary>Loads facts and model; returns an exit code (after printing why) when the model is missing or out of sync.</summary>
     public static async Task<(Facts Facts, Model? Model, int? Exit)> LoadAsync(string solution, CancellationToken ct)
     {
-        var facts = await Facts.LoadAsync(solution, ct);
+        var facts = await FactExtractor.LoadAsync(solution, ct);
         foreach (var d in facts.Diagnostics) Console.Error.WriteLine($"load: {d}");
-        if (Metadata.LoadModel(facts.Root) is not { } model)
+        if (ModelStore.LoadModel(facts.Root) is not { } model)
         {
             AnsiConsole.MarkupLineInterpolated($"[red]No {Metadata.Dir}/architecture.json next to the solution; run init_metadata first.[/]");
             return (facts, null, 2);
@@ -71,7 +71,7 @@ public sealed class CheckCommand : AsyncCommand<CheckSettings>
     {
         var (facts, model, exit) = await Cli.LoadAsync(s.Solution, ct);
         if (exit is { } code) return code;
-        var result = Checker.Run(facts, model!, Metadata.LoadBaseline(facts.Root), includeBaselined: s.IncludeBaselined, details: true);
+        var result = Checker.Run(facts, model!, ModelStore.LoadBaseline(facts.Root), includeBaselined: s.IncludeBaselined, details: true);
         if (result.Count > 0)
         {
             var table = new Table().AddColumns("Rule", "Severity", "Location", "Message");

@@ -21,8 +21,8 @@ builder.Services
     .AddMcpServer(o => o.ServerInstructions = ArchPrompts.Instructions)
     .WithStdioServerTransport()
     .WithRequestFilters(f => f.AddCallToolFilter(ArchTools.ReportErrors))
-    .WithToolsFromAssembly(serializerOptions: Metadata.Json)
+    .WithToolsFromAssembly(serializerOptions: ModelStore.Json)
     .WithResourcesFromAssembly()
-    .WithPromptsFromAssembly(serializerOptions: Metadata.Json);
+    .WithPromptsFromAssembly(serializerOptions: ModelStore.Json);
 await builder.Build().RunAsync();
 return 0;

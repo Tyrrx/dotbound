@@ -53,14 +53,14 @@ public sealed class ArchTools(SolutionSession session)
 
     static void SaveChanged(string root, BoundedContext[] before, BoundedContext[] after)
     {
-        string J(BoundedContext c) => JsonSerializer.Serialize(c, Metadata.Json);
+        string J(BoundedContext c) => JsonSerializer.Serialize(c, ModelStore.Json);
         var old = before.ToDictionary(c => c.Name, J);
-        foreach (var c in after.Where(c => !old.TryGetValue(c.Name, out var j) || j != J(c))) Metadata.SaveContext(root, c);
+        foreach (var c in after.Where(c => !old.TryGetValue(c.Name, out var j) || j != J(c))) ModelStore.SaveContext(root, c);
     }
 
     /// <summary>Appended to every write so the agent knows whether the repair is complete.</summary>
     static string SyncStatus(Facts f) =>
-        Metadata.LoadModel(f.Root) is { } m && Rules.Drift(f, m) is { Count: > 0 } d
+        ModelStore.LoadModel(f.Root) is { } m && Rules.Drift(f, m) is { Count: > 0 } d
             ? $" {d.Count} drift item(s) left; call validate_model."
             : " Model in sync with the code.";
 
@@ -70,7 +70,7 @@ public sealed class ArchTools(SolutionSession session)
     public async Task<LoadResult> LoadSolution([Description("Path to the .sln or .slnx")] string path, CancellationToken ct)
     {
         var f = await session.OpenAsync(path, ct);
-        return new(f.SolutionPath, [.. f.Projects.Select(p => p.Name)], Metadata.Load(f.Root) is not null, f.Diagnostics);
+        return new(f.SolutionPath, [.. f.Projects.Select(p => p.Name)], ModelStore.Load(f.Root) is not null, f.Diagnostics);
     }
 
     [McpServerTool(Name = "validate_model", ReadOnly = true), Description("Compare the persisted architecture model with the current code. Lists drift (META001 missing types, META002 unclassified domain types, META003 projects in no layer) with concrete fixes. Call it after every code change.")]
@@ -128,9 +128,9 @@ public sealed class ArchTools(SolutionSession session)
     public async Task<string> InitMetadata(CancellationToken ct = default)
     {
         var f = await session.CurrentAsync(ct);
-        return Metadata.Init(f.Root, f.SolutionPath, f.Projects.Select(p => p.Name)) is null
-            ? $"{Metadata.ConfigPath(f.Root)} already exists; not changed."
-            : $"Created {Metadata.ConfigPath(f.Root)}. Review the layer globs and compositionRoot." + SyncStatus(f);
+        return ModelStore.Init(f.Root, f.SolutionPath, f.Projects.Select(p => p.Name)) is null
+            ? $"{ModelStore.ConfigPath(f.Root)} already exists; not changed."
+            : $"Created {ModelStore.ConfigPath(f.Root)}. Review the layer globs and compositionRoot." + SyncStatus(f);
     }
 
     [McpServerTool(Name = "get_metadata", ReadOnly = true), Description("Read the committed metadata. section: omit for everything, 'layers' for the config, 'decisions' for ADRs, or a bounded context name.")]
@@ -140,9 +140,9 @@ public sealed class ArchTools(SolutionSession session)
         var model = session.RequireModel(f);
         return section switch
         {
-            null => new MetadataBundle(model.Config, model.Contexts, Metadata.LoadDecisions(f.Root), Metadata.LoadBaseline(f.Root).Count),
+            null => new MetadataBundle(model.Config, model.Contexts, ModelStore.LoadDecisions(f.Root), ModelStore.LoadBaseline(f.Root).Count),
             "layers" => model.Config,
-            "decisions" => Metadata.LoadDecisions(f.Root),
+            "decisions" => ModelStore.LoadDecisions(f.Root),
             _ => model.Contexts.FirstOrDefault(c => c.Name == section) ?? throw new McpException($"No context '{section}'."),
         };
     }
@@ -151,17 +151,17 @@ public sealed class ArchTools(SolutionSession session)
     public async Task<string> SetConfig(ArchitectureConfig config, CancellationToken ct = default)
     {
         var f = await session.CurrentAsync(ct);
-        Guard(() => { Metadata.SaveConfig(f.Root, config); return 0; });
-        return $"Wrote {Metadata.ConfigPath(f.Root)}." + SyncStatus(f);
+        Guard(() => { ModelStore.SaveConfig(f.Root, config); return 0; });
+        return $"Wrote {ModelStore.ConfigPath(f.Root)}." + SyncStatus(f);
     }
 
     [McpServerTool(Name = "upsert_context"), Description("Create a bounded context or update one. Scalars you pass replace the stored value. Array entries are added or replaced by key (aggregates by root, elements by symbol, glossary by term, relations by target context, namespaces by value). To delete entries, list their keys in remove. Fields you omit are kept. Every referenced type must be a fully qualified source type.")]
     public async Task<string> UpsertContext(ContextPatch patch, CancellationToken ct = default)
     {
         var f = await session.CurrentAsync(ct);
-        var context = Guard(() => Metadata.Merge(Metadata.LoadContexts(f.Root).FirstOrDefault(c => c.Name == patch.Name), patch));
+        var context = Guard(() => Metadata.Merge(ModelStore.LoadContexts(f.Root).FirstOrDefault(c => c.Name == patch.Name), patch));
         RequireResolved(f, [context]);
-        Guard(() => { Metadata.SaveContext(f.Root, context); return 0; });
+        Guard(() => { ModelStore.SaveContext(f.Root, context); return 0; });
         return $"Wrote {Metadata.Dir}/contexts/{context.Name}.json." + SyncStatus(f);
     }
 
@@ -197,7 +197,7 @@ public sealed class ArchTools(SolutionSession session)
         [Description("Also list every violation (message, line, fix hint); combine with ruleIds to keep it small")] bool details = false, CancellationToken ct = default)
     {
         var (f, m) = await session.InSyncAsync(ct);
-        return Checker.Run(f, m, Metadata.LoadBaseline(f.Root), ruleIds, includeBaselined, details);
+        return Checker.Run(f, m, ModelStore.LoadBaseline(f.Root), ruleIds, includeBaselined, details);
     }
 
     [McpServerTool(Name = "simulate_change", ReadOnly = true), Description("What-if on the model: apply a patch (config, context upserts, classifications) in memory and report violations introduced and resolved. For code changes, edit the code and call validate_model then check_architecture.")]
@@ -226,7 +226,7 @@ public sealed class ArchTools(SolutionSession session)
         if (status is not ("proposed" or "accepted" or "deprecated" or "superseded")) throw new McpException("status must be proposed, accepted, deprecated or superseded.");
         if (string.IsNullOrWhiteSpace(title)) throw new McpException("title is required.");
         var (f, _) = await session.InSyncAsync(ct);
-        return Metadata.SaveDecision(f.Root, title, status, context, decision, consequences, alternatives ?? []);
+        return ModelStore.SaveDecision(f.Root, title, status, context, decision, consequences, alternatives ?? []);
     }
 
     [McpServerTool(Name = "baseline_violations"), Description("Accept the current violations (all, or only the given rules) in baseline.json so CI only fails on new ones. Rules not listed keep their entries. Drift cannot be baselined: repair the model instead.")]
@@ -234,9 +234,9 @@ public sealed class ArchTools(SolutionSession session)
     {
         var (f, m) = await session.InSyncAsync(ct);
         var current = Rules.Check(f, m, ruleIds).Select(Metadata.Fingerprint);
-        var kept = ruleIds is null ? [] : Metadata.LoadBaseline(f.Root).Where(x => !ruleIds.Contains(x.Split('|')[0]));
+        var kept = ruleIds is null ? [] : ModelStore.LoadBaseline(f.Root).Where(x => !ruleIds.Contains(x.Split('|')[0]));
         var all = kept.Concat(current).ToArray();
-        Metadata.SaveBaseline(f.Root, all);
+        ModelStore.SaveBaseline(f.Root, all);
         return $"Baseline now holds {all.Distinct().Count()} violation(s).";
     }
 }
@@ -251,14 +251,14 @@ public static class ArchResources
     [McpServerResource(UriTemplate = "arch://schema", Name = "schema", MimeType = "application/json"), Description("JSON Schemas of the files under .architecture/.")]
     public static string Schema()
     {
-        JsonNode S(Type t) => JsonSchemaExporter.GetJsonSchemaAsNode(Metadata.Json, t);
+        JsonNode S(Type t) => JsonSchemaExporter.GetJsonSchemaAsNode(ModelStore.Json, t);
         return new JsonObject
         {
             ["architecture.json"] = S(typeof(ArchitectureConfig)),
             ["contexts/<Name>.json"] = S(typeof(BoundedContext)),
             ["decisions/NNNN-slug.json"] = S(typeof(Adr)),
             ["baseline.json"] = S(typeof(Baseline)),
-        }.ToJsonString(Metadata.Json);
+        }.ToJsonString(ModelStore.Json);
     }
 }
 

@@ -15,14 +15,14 @@ public static class Fixture
     public static Task<Facts> FactsOf(string name)
     {
         Lazy<Task<Facts>> lazy;
-        lock (Cache) lazy = Cache.TryGetValue(name, out var l) ? l : Cache[name] = new(() => Facts.LoadAsync(Sln(name)));
+        lock (Cache) lazy = Cache.TryGetValue(name, out var l) ? l : Cache[name] = new(() => FactExtractor.LoadAsync(Sln(name)));
         return lazy.Value;
     }
 
     public static async Task<(Facts Facts, Model Model)> Load(string name)
     {
         var f = await FactsOf(name);
-        return (f, Metadata.LoadModel(f.Root)!);
+        return (f, ModelStore.LoadModel(f.Root)!);
     }
 
     /// <summary>Copies a fixture (without bin/obj) into a fresh temp dir and returns the solution path.</summary>

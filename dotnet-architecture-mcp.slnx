@@ -1,4 +1,6 @@
 <Solution>
+  <Project Path="Core/Core.csproj" />
+  <Project Path="Infrastructure/Infrastructure.csproj" />
   <Project Path="Mcp/Mcp.csproj" />
   <Project Path="Tests/Tests.csproj" />
 </Solution>

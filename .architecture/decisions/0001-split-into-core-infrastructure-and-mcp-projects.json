@@ -1,0 +1,13 @@
+{
+  "id": 1,
+  "date": "2026-10-20",
+  "title": "Split into Core, Infrastructure and Mcp projects",
+  "status": "accepted",
+  "context": "All code lived in one Mcp project. The rules, scoring and drift logic are pure, but they shared an assembly with Roslyn extraction, JSON file IO and the MCP SDK, so nothing stopped the rule engine from depending on them.",
+  "decision": "Core (ring 0) holds the fact and model records, Rules/Checker, Suggest, Validate and the pure Metadata functions, with no package references. Infrastructure (ring 1) holds FactExtractor (Roslyn) and ModelStore (.architecture/ JSON IO). Mcp (ring 2, the composition root) holds Program, Cli, Tools and SolutionSession, which owns the live MSBuildWorkspace and throws McpException. The repo models itself in .architecture/ so check_architecture and the CLI enforce the layering.",
+  "consequences": "The compiler enforces the dependency rule for Core. Mcp calls the static Infrastructure classes directly, so testing the host still needs real files and MSBuild, as before. Adding ports later would be a mechanical change.",
+  "alternatives": [
+    "Four layers with an Application project and IModelStore/IFactSource ports: rejected because each interface would have one implementation",
+    "Folders in one project: rejected because the compiler would not enforce the boundaries"
+  ]
+}

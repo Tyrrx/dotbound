@@ -1,0 +1,48 @@
+{
+  "schemaVersion": 1,
+  "solution": "../dotnet-architecture-mcp.slnx",
+  "compositionRoot": "Mcp",
+  "layers": [
+    {
+      "name": "Domain",
+      "ring": 0,
+      "projects": [
+        "Core"
+      ]
+    },
+    {
+      "name": "Infrastructure",
+      "ring": 1,
+      "projects": [
+        "Infrastructure"
+      ]
+    },
+    {
+      "name": "Presentation",
+      "ring": 2,
+      "projects": [
+        "Mcp"
+      ]
+    },
+    {
+      "name": "Tests",
+      "ring": 3,
+      "projects": [
+        "Tests"
+      ],
+      "disabledRules": [
+        "CA006"
+      ]
+    }
+  ],
+  "forbiddenNamespaces": {
+    "Domain": [
+      "Microsoft.CodeAnalysis*",
+      "Microsoft.Build*",
+      "ModelContextProtocol*",
+      "Microsoft.Extensions*",
+      "Spectre*"
+    ]
+  },
+  "disabledRules": []
+}

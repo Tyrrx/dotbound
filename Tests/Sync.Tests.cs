@@ -84,7 +84,7 @@ public class SyncTests
 
         var fix = Assert.Single((await t.ValidateModel(Ct)).Fixes);
         Assert.Equal(("META003", "set_config"), (fix.RuleId, fix.Tool));
-        var cfg = Metadata.Load(root)!;
+        var cfg = ModelStore.Load(root)!;
         var status = await t.SetConfig(cfg with { Layers = [.. cfg.Layers, new Layer("Reporting", 2, ["*.Reporting"])] }, Ct);
         Assert.Contains("Model in sync", status);
         await t.CheckArchitecture(ct: Ct);
