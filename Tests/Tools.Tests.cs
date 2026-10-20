@@ -71,8 +71,8 @@ public class ToolTests
         var summary = await t.CheckArchitecture(ct: Ct);
         Assert.Empty(summary.Violations);
         Assert.Equal(summary.Count, summary.Groups.Sum(g => g.Count));
-        var ca006 = await t.CheckArchitecture(["CA006"], details: true, ct: Ct);
-        Assert.Equal(summary.Groups.Where(g => g.RuleId == "CA006").Sum(g => g.Count), ca006.Violations.Length);
+        var ca006 = await t.CheckArchitecture([Rule.NewOutsideCompositionRoot], details: true, ct: Ct);
+        Assert.Equal(summary.Groups.Where(g => g.RuleId == Rule.NewOutsideCompositionRoot).Sum(g => g.Count), ca006.Violations.Length);
     }
 
     [Fact]
@@ -80,11 +80,10 @@ public class ToolTests
     {
         var (t, root) = await Open("Clean");
         var cfg = Store.LoadConfig(root)!;
-        Layer[] With(string rule) => [.. cfg.Layers.Select((l, i) => i == 0 ? l with { DisabledRules = [rule] } : l)];
-        Assert.Contains("CA06", (await Assert.ThrowsAsync<McpException>(() => t.SetConfig(cfg with { Layers = With("CA06") }, Ct))).Message);
-        await Assert.ThrowsAsync<McpException>(() => t.SetConfig(cfg with { Layers = With("META002") }, Ct));
-        await t.SetConfig(cfg with { Layers = With("CA006") }, Ct);
-        Assert.Equal(["CA006"], Store.LoadConfig(root)!.Layers[0].DisabledRules!);
+        Layer[] With(Rule rule) => [.. cfg.Layers.Select((l, i) => i == 0 ? l with { DisabledRules = [rule] } : l)];
+        await Assert.ThrowsAsync<McpException>(() => t.SetConfig(cfg with { Layers = With(Rule.ModelUnclassifiedType) }, Ct));
+        await t.SetConfig(cfg with { Layers = With(Rule.NewOutsideCompositionRoot) }, Ct);
+        Assert.Equal([Rule.NewOutsideCompositionRoot], Store.LoadConfig(root)!.Layers[0].DisabledRules!);
     }
 
     [Fact]
@@ -95,7 +94,7 @@ public class ToolTests
         var status = await t.SetConfig(cfg with { ContextMap = new() { ["Ordering"] = [new("Shipping", ContextPattern.Conformist, null)] } }, Ct);
         Assert.Contains("drift item(s) left", status);
         var fix = Assert.Single((await t.ValidateModel(Ct)).Fixes);
-        Assert.Equal(("META001", "Shipping", "set_config"), (fix.RuleId, fix.Symbol, fix.Tool));
+        Assert.Equal((Rule.ModelUnknownReference, "Shipping", "set_config"), (fix.RuleId, fix.Symbol, fix.Tool));
     }
 
     [Fact]
@@ -104,7 +103,7 @@ public class ToolTests
         var (t, root) = await Open("Clean", metadata: false);
         Assert.Contains("Created", await t.InitMetadata(Ct));
         Assert.Equal("Clean.Api", Store.LoadConfig(root)!.CompositionRoot);
-        Assert.Equal(["CA006"], Store.LoadConfig(root)!.Layers.Single(l => l.Name == "Tests").DisabledRules!);
+        Assert.Equal([Rule.NewOutsideCompositionRoot], Store.LoadConfig(root)!.Layers.Single(l => l.Name == "Tests").DisabledRules!);
         File.WriteAllText(Store.ConfigPath(root), File.ReadAllText(Store.ConfigPath(root)) + " ");
         Assert.Contains("already exists", await t.InitMetadata(Ct));
         Assert.EndsWith(" ", File.ReadAllText(Store.ConfigPath(root)));
@@ -127,7 +126,7 @@ public class ToolTests
         Assert.Equal(ElementKind.DomainEvent, KindOf("Clean.Domain.Ordering.OrderPlaced"));
         Assert.Equal(ElementKind.UseCase, KindOf("Clean.Application.PlaceOrderHandler"));
         Assert.Equal(ElementKind.Dto, KindOf("Clean.Application.PlaceOrderRequest"));
-        Assert.Equal(ElementKind.Repository, KindOf("Clean.Infrastructure.SqlOrderRepository"));   // implementations are repositories too; DDD006 checks where they live
+        Assert.Equal(ElementKind.Repository, KindOf("Clean.Infrastructure.SqlOrderRepository"));   // implementations are repositories too; RepositoryMisplaced checks where they live
 
         Assert.Contains("Model in sync", await t.SetClassification([.. suggestions.Select(s => new ClassificationEntry(s.Symbol, "Ordering", s.Kind!.Value))], Ct));
         Assert.Empty(await t.SuggestClassification(ct: Ct));
@@ -195,12 +194,12 @@ public class ToolTests
         var after = await t.CheckArchitecture(ct: Ct);
         Assert.Equal((0, total), (after.Count, after.Baselined));
         Assert.Equal(total, (await t.CheckArchitecture(includeBaselined: true, ct: Ct)).Count);
-        Assert.Contains("[AcceptViolation(\"DDD003\")]\npublic class Money", Read(root, "Dd.Domain/Ordering.cs"));
-        Assert.Contains("[assembly: AcceptViolation(\"CA001\")]", Read(root, "Dd.Application/" + AnnotationWriter.AssemblyFile));
+        Assert.Contains("[AcceptViolation(Rule.ValueObjectWithoutValueSemantics)]\npublic class Money", Read(root, "Dd.Domain/Ordering.cs"));
+        Assert.Contains("[assembly: AcceptViolation(Rule.DependencyPointsOutward)]", Read(root, "Dd.Application/" + AnnotationWriter.AssemblyFile));
 
         // a violation created after baselining is not covered by it
         await t.SetClassification([new("Dd.Domain.Ordering.Stray", "Ordering", ElementKind.ValueObject)], Ct);
-        Assert.Contains((await t.CheckArchitecture(details: true, ct: Ct)).Violations, v => v.RuleId == "DDD003" && v.Symbol == "Dd.Domain.Ordering.Stray");
+        Assert.Contains((await t.CheckArchitecture(details: true, ct: Ct)).Violations, v => v.RuleId == Rule.ValueObjectWithoutValueSemantics && v.Symbol == "Dd.Domain.Ordering.Stray");
     }
 
     [Fact]
@@ -208,13 +207,13 @@ public class ToolTests
     {
         var (t, root) = await Open("Dd");
         await Repair(t, root);
-        await t.BaselineViolations(["CA001"], Ct);
-        await t.BaselineViolations(["CA002"], Ct);
+        await t.BaselineViolations([Rule.DependencyPointsOutward], Ct);
+        await t.BaselineViolations([Rule.FrameworkInInnerLayer], Ct);
         var accepted = (await t.CheckArchitecture(includeBaselined: true, details: true, ct: Ct)).Violations.Length
                        - (await t.CheckArchitecture(details: true, ct: Ct)).Violations.Length;
         Assert.True(accepted >= 2);
-        Assert.DoesNotContain((await t.CheckArchitecture(details: true, ct: Ct)).Violations, v => v.RuleId is "CA001" or "CA002");
-        Assert.Contains((await t.CheckArchitecture(details: true, ct: Ct)).Violations, v => v.RuleId == "DDD003");
+        Assert.DoesNotContain((await t.CheckArchitecture(details: true, ct: Ct)).Violations, v => v.RuleId is Rule.DependencyPointsOutward or Rule.FrameworkInInnerLayer);
+        Assert.Contains((await t.CheckArchitecture(details: true, ct: Ct)).Violations, v => v.RuleId == Rule.ValueObjectWithoutValueSemantics);
     }
 
     [Fact]
@@ -222,13 +221,13 @@ public class ToolTests
     {
         var (t, root) = await Open("Clean");
         var ordering = Read(root, "Clean.Domain/Ordering.cs");
-        // a typo'd rule id on a type, and a project-level accept for a rule that does not fire
-        Edit(root, "Clean.Domain/Ordering.cs", s => s.Replace("[ValueObject]\npublic record Money", "[AcceptViolation(\"DDD999\")]\n[ValueObject]\npublic record Money"));
+        // an accept for a rule that cannot fire on a value object, and a project-level accept for a rule that does not fire
+        Edit(root, "Clean.Domain/Ordering.cs", s => s.Replace("[ValueObject]\npublic record Money", "[AcceptViolation(Rule.AnemicEntity)]\n[ValueObject]\npublic record Money"));
         var generated = Path.Combine(root, "Clean.Domain", AnnotationWriter.AssemblyFile);
-        File.WriteAllText(generated, "using Architecture;\n[assembly: AcceptViolation(\"CA001\")]\n");
+        File.WriteAllText(generated, "using Architecture;\n[assembly: AcceptViolation(Rule.DependencyPointsOutward)]\n");
 
         var stale = (await t.CheckArchitecture(details: true, ct: Ct)).Violations;
-        Assert.All(stale, v => Assert.Equal(("ARCH001", Severity.Warning), (v.RuleId, v.Severity)));
+        Assert.All(stale, v => Assert.Equal((Rule.StaleAccept, Severity.Warning), (v.RuleId, v.Severity)));
         Assert.Equal([("Clean.Domain/ArchitectureAnnotations.cs", 2, "Clean.Domain"), ("Clean.Domain/Ordering.cs", 7, "Clean.Domain.Ordering.Money")],
             stale.Select(v => (v.File, v.Line, v.Symbol)).Order());
 
@@ -247,11 +246,11 @@ public class ToolTests
         Edit(root, "Dd.Domain/Ordering.cs", s => s.Replace("public class Money { public decimal Amount { get; set; } }", "public record Money(decimal Amount);"));
 
         var v = Assert.Single((await t.CheckArchitecture(details: true, ct: Ct)).Violations);
-        Assert.Equal(("ARCH001", "Dd.Domain.Ordering.Money"), (v.RuleId, v.Symbol));
-        Assert.Contains("[AcceptViolation(\"DDD003\")]", v.Message);
+        Assert.Equal((Rule.StaleAccept, "Dd.Domain.Ordering.Money"), (v.RuleId, v.Symbol));
+        Assert.Contains("[AcceptViolation(Rule.ValueObjectWithoutValueSemantics)]", v.Message);
 
-        Assert.Contains("Removed 1 stale and added 0", await t.BaselineViolations(["DDD003"], Ct));
-        Assert.DoesNotContain("AcceptViolation(\"DDD003\")]\n[ValueObject]\npublic record Money", Read(root, "Dd.Domain/Ordering.cs"));
+        Assert.Contains("Removed 1 stale and added 0", await t.BaselineViolations([Rule.ValueObjectWithoutValueSemantics], Ct));
+        Assert.DoesNotContain("AcceptViolation(Rule.ValueObjectWithoutValueSemantics)]\n[ValueObject]\npublic record Money", Read(root, "Dd.Domain/Ordering.cs"));
         Assert.Contains("[ValueObject]\npublic record Money", Read(root, "Dd.Domain/Ordering.cs"));
         Assert.Empty((await t.CheckArchitecture(details: true, ct: Ct)).Violations);
     }
@@ -263,7 +262,7 @@ public class ToolTests
         await Repair(t, root);
         var snapshot = Fixture.Snapshot(root);
         var result = await t.SimulateChange(new(null, [new("Ordering", Relations: [new("Billing", ContextPattern.CustomerSupplier, null)])], null), Ct);
-        Assert.Contains(result.Resolved, v => v.RuleId == "DDD008");
+        Assert.Contains(result.Resolved, v => v.RuleId == Rule.UndeclaredContextDependency);
         Assert.Empty(result.Introduced);
         Assert.True(result.After.DomainDrivenDesign >= result.Before.DomainDrivenDesign);
         Assert.Equal(snapshot, Fixture.Snapshot(root));
@@ -273,9 +272,9 @@ public class ToolTests
     public async Task Simulate_can_introduce_violations()
     {
         var (t, _) = await Open("Clean");
-        // calling the use case a domain event makes DDD004 fire (not named in past tense)
+        // calling the use case a domain event makes DomainEventNotAFact fire (not named in past tense)
         var result = await t.SimulateChange(new(null, null, [new("Clean.Application.PlaceOrderHandler", "Ordering", ElementKind.DomainEvent)]), Ct);
-        Assert.Contains(result.Introduced, v => v.RuleId == "DDD004");
+        Assert.Contains(result.Introduced, v => v.RuleId == Rule.DomainEventNotAFact);
     }
 
     [Fact]
@@ -299,7 +298,7 @@ public class ToolTests
     [Fact]
     public void Resources_describe_rules_and_schemas()
     {
-        Assert.All(Rules.Catalogue, r => Assert.Contains(r.Id, ArchResources.Rules()));
+        Assert.All(Rules.Catalogue, r => Assert.Contains(r.Id.ToString(), ArchResources.Rules()));
         using var schema = JsonDocument.Parse(ArchResources.Schema());
         Assert.Equal(2, schema.RootElement.EnumerateObject().Count());
         Assert.Contains("ForbiddenNamespaces", ArchResources.Schema(), StringComparison.OrdinalIgnoreCase);

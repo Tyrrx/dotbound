@@ -5,22 +5,22 @@ namespace Tests;
 
 public class RuleTests
 {
-    static readonly string[] ShopRules = ["CA001", "CA002", "CA003"];
-    static readonly string[] DdRules =
-        ["CA001", "CA002", "CA005", "CA006", "DDD001", "DDD002", "DDD003", "DDD004", "DDD005", "DDD006", "DDD007", "DDD008", "META001", "META002"];
+    static readonly Rule[] ShopRules = [Rule.DependencyPointsOutward, Rule.FrameworkInInnerLayer, Rule.DependencyCycle];
+    static readonly Rule[] DdRules =
+        [Rule.DependencyPointsOutward, Rule.FrameworkInInnerLayer, Rule.UseCaseLeaksFrameworkType, Rule.NewOutsideCompositionRoot, Rule.AggregateHeldByReference, Rule.AnemicEntity, Rule.ValueObjectWithoutValueSemantics, Rule.DomainEventNotAFact, Rule.RepositoryForNonRoot, Rule.RepositoryMisplaced, Rule.TechnicalNameInDomain, Rule.UndeclaredContextDependency, Rule.ModelUnknownReference, Rule.ModelUnclassifiedType];
 
-    public static TheoryData<string> Shop() => new(ShopRules);
-    public static TheoryData<string> Dd() => new(DdRules);
+    public static TheoryData<Rule> Shop() => new(ShopRules);
+    public static TheoryData<Rule> Dd() => new(DdRules);
 
     [Theory, MemberData(nameof(Shop))]
-    public async Task Shop_fixture_fires(string id)
+    public async Task Shop_fixture_fires(Rule id)
     {
         var (f, m) = await Fixture.Load("Shop");
         Assert.Contains(Rules.Check(f, m), v => v.RuleId == id);
     }
 
     [Theory, MemberData(nameof(Dd))]
-    public async Task Dd_fixture_fires(string id)
+    public async Task Dd_fixture_fires(Rule id)
     {
         var (f, m) = await Fixture.Load("Dd");
         var hit = Rules.Check(f, m).Where(v => v.RuleId == id).ToList();
@@ -29,12 +29,12 @@ public class RuleTests
     }
 
     [Fact]
-    public void CA004_flags_dependency_on_a_less_stable_project()
+    public void UnstableDependency_flags_dependency_on_a_less_stable_project()
     {
         // X -> A -> B -> {C, D}: I(A)=0.5 but I(B)=0.67
         ProjectFact P(string n, params string[] refs) => new(n, refs, 1, 0);
         var f = new Facts("/x/s.slnx", [P("X", "A"), P("A", "B"), P("B", "C", "D"), P("C"), P("D")], [], [], [], [], [], Annotations.None);
-        var v = Assert.Single(Rules.Check(f, new ArchitectureConfig(1, "", null, [], [], []), ["CA004"]));
+        var v = Assert.Single(Rules.Check(f, new ArchitectureConfig(1, "", null, [], [], []), [Rule.UnstableDependency]));
         Assert.Equal("A -> B", v.Symbol);
     }
 
@@ -61,13 +61,13 @@ public class RuleTests
         Assert.Equal(["App.Sales.Order"], In("Sales"));
         Assert.Equal(["Q.Invoice", "App.Sales.Refund"], In("Billing"));
         Assert.Equal(["R.Loose", "R.Lost"], m.Problems!.Select(p => p.Symbol));
-        Assert.All(m.Problems!, p => Assert.Equal("META001", p.RuleId));
+        Assert.All(m.Problems!, p => Assert.Equal(Rule.ModelUnknownReference, p.RuleId));
     }
 
     [Fact]
     public void Every_catalogue_rule_has_a_test()
     {
-        var covered = ShopRules.Concat(DdRules).Append("CA004").Append("META003").Append("ARCH001").ToHashSet();   // CA004 synthetic, META003 in SyncTests, ARCH001 in ToolTests
+        var covered = ShopRules.Concat(DdRules).Append(Rule.UnstableDependency).Append(Rule.ModelUnlayeredProject).Append(Rule.StaleAccept).ToHashSet();   // UnstableDependency synthetic, ModelUnlayeredProject in SyncTests, StaleAccept in ToolTests
         Assert.Equal(Rules.Catalogue.Select(r => r.Id).Order(), covered.Order());
     }
 
@@ -88,17 +88,17 @@ public class RuleTests
         var s = Checker.Run(f, m, []).Scores;
         Assert.InRange(s.CleanArchitecture, 0, 5);
         Assert.InRange(s.DomainDrivenDesign, 0, 5);
-        Assert.Contains(s.FailedRows, r => r.StartsWith("CA001"));
+        Assert.Contains(s.FailedRows, r => r.StartsWith(Rule.DependencyPointsOutward.ToString()));
     }
 
     [Fact]
     public async Task Layer_disabled_rules_exempt_only_that_layer()
     {
         var (f, m) = await Fixture.Load("Dd");
-        var hit = Rules.Check(f, m, ["CA006"]);
+        var hit = Rules.Check(f, m, [Rule.NewOutsideCompositionRoot]);
         var layer = Metadata.LayerOf(m.Config, hit.First().Project!)!;
-        var exempt = m with { Config = m.Config with { Layers = [.. m.Config.Layers.Select(l => l.Name == layer.Name ? l with { DisabledRules = ["CA006"] } : l)] } };
-        var left = Rules.Check(f, exempt, ["CA006"]);
+        var exempt = m with { Config = m.Config with { Layers = [.. m.Config.Layers.Select(l => l.Name == layer.Name ? l with { DisabledRules = [Rule.NewOutsideCompositionRoot] } : l)] } };
+        var left = Rules.Check(f, exempt, [Rule.NewOutsideCompositionRoot]);
         Assert.DoesNotContain(left, v => Metadata.LayerOf(m.Config, v.Project!)?.Name == layer.Name);
         Assert.Equal(hit.Count(v => Metadata.LayerOf(m.Config, v.Project!)?.Name != layer.Name), left.Count);
     }
@@ -116,9 +116,9 @@ public class RuleTests
         var (f, m) = await Fixture.Load("Dd");
         BoundedContext With(BoundedContext c, Relation r) => c with { Relations = [r] };
         var declared = m with { Contexts = [.. m.Contexts.Select(c => c.Name == "Ordering" ? With(c, new("Billing", ContextPattern.CustomerSupplier, null)) : c)] };
-        Assert.DoesNotContain(Rules.Check(f, declared), v => v.RuleId == "DDD008");
+        Assert.DoesNotContain(Rules.Check(f, declared), v => v.RuleId == Rule.UndeclaredContextDependency);
         var acl = declared with { Contexts = [.. m.Contexts.Select(c => c.Name == "Ordering" ? With(c, new("Billing", ContextPattern.AntiCorruptionLayer, "Dd.Application.PlaceOrderHandler")) : c)] };
-        Assert.Contains(Rules.Check(f, acl), v => v.RuleId == "DDD008" && v.Message.Contains("directly instead of through"));
+        Assert.Contains(Rules.Check(f, acl), v => v.RuleId == Rule.UndeclaredContextDependency && v.Message.Contains("directly instead of through"));
     }
 
     [Theory]

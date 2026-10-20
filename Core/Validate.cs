@@ -2,7 +2,7 @@ namespace Core;
 
 public sealed record Candidate(string Symbol, string Reason, double Confidence);
 /// <param name="At">file:line of the attribute to edit when <see cref="Tool"/> is <see cref="Validate.EditCode"/>.</param>
-public sealed record DriftFix(string RuleId, string Symbol, string Problem, string Tool, Candidate[] Candidates, Suggestion? Suggestion, string? At = null);
+public sealed record DriftFix(Rule RuleId, string Symbol, string Problem, string Tool, Candidate[] Candidates, Suggestion? Suggestion, string? At = null);
 public sealed record ValidationResult(bool InSync, Violation[] Drift, DriftFix[] Fixes, string Instructions);
 
 /// <summary>Compares the model with the code and proposes how to repair it.</summary>
@@ -20,9 +20,9 @@ public static class Validate
 
     static DriftFix Fix(Facts f, Model m, Violation v) => v.RuleId switch
     {
-        "META001" when v.File?.EndsWith("architecture.json") == true => new(v.RuleId, v.Symbol, v.Message, "set_config", [], null),
-        "META001" => new(v.RuleId, v.Symbol, v.Message, EditCode, [], null, $"{v.File}:{v.Line}"),
-        "META002" => new(v.RuleId, v.Symbol, v.Message, "set_classification", [],
+        Rule.ModelUnknownReference when v.File?.EndsWith("architecture.json") == true => new(v.RuleId, v.Symbol, v.Message, "set_config", [], null),
+        Rule.ModelUnknownReference => new(v.RuleId, v.Symbol, v.Message, EditCode, [], null, $"{v.File}:{v.Line}"),
+        Rule.ModelUnclassifiedType => new(v.RuleId, v.Symbol, v.Message, "set_classification", [],
             Suggest.For(f, m, v.Symbol, includeClassified: false).FirstOrDefault(s => s.Symbol == v.Symbol)),
         _ => new(v.RuleId, v.Symbol, v.Message, "set_config",
         [.. m.Config.Layers.Where(l => v.Symbol.Contains(l.Name, StringComparison.OrdinalIgnoreCase))

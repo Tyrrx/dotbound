@@ -147,7 +147,7 @@ public sealed class ArchitectureUseCases(IFactSource facts, IModelStore store, I
         return $"Classified {entries.Length} type(s)." + await SyncStatus(ct);
     }
 
-    public async Task<CheckResult> CheckArchitecture(string[]? ruleIds, bool includeBaselined, bool details, CancellationToken ct)
+    public async Task<CheckResult> CheckArchitecture(Rule[]? ruleIds, bool includeBaselined, bool details, CancellationToken ct)
     {
         var (f, m) = await InSyncAsync(ct);
         return Checker.Run(f, m, Metadata.Accepted(f), ruleIds, includeBaselined, details);
@@ -180,7 +180,7 @@ public sealed class ArchitectureUseCases(IFactSource facts, IModelStore store, I
     }
 
     /// <summary>Accepts the current violations (all, or of the given rules) and removes the accepts for those rules that hide nothing any more.</summary>
-    public async Task<string> BaselineViolations(string[]? ruleIds, CancellationToken ct)
+    public async Task<string> BaselineViolations(Rule[]? ruleIds, CancellationToken ct)
     {
         var (f, m) = await InSyncAsync(ct);
         var raw = Rules.Check(f, m, ruleIds);

@@ -22,9 +22,9 @@ Exit codes: 0 clean, 1 a non-baselined violation reaches `--fail-on` (default `e
 ## Model consistency
 The model must always describe the code. Every tool re-reads changed files (edits are patched in, added/removed files and project changes reload the solution). Because the attributes reference types with `typeof`, a rename or move in the IDE updates the model with the code. Drift is:
 
-- META001: an attribute or `architecture.json` names a context, type or project that does not exist (e.g. `typeof` of a deleted type, an undeclared context name), or a type's context cannot be inferred
-- META002: a public Domain-layer type has no role attribute (once contexts exist)
-- META003: a project matches no layer
+- `ModelUnknownReference`: an attribute or `architecture.json` names a context, type or project that does not exist (e.g. `typeof` of a deleted type, an undeclared context name), or a type's context cannot be inferred
+- `ModelUnclassifiedType`: a public Domain-layer type has no role attribute (once contexts exist)
+- `ModelUnlayeredProject`: a project matches no layer
 
 While there is drift, `check_architecture`, `get_dependency_graph`, `simulate_change`, `record_decision` and `baseline_violations` refuse with `MODEL OUT OF SYNC` and list, per item, how to repair it: the attribute to edit (`file:line`), `set_classification` or `set_config`. `validate_model` gives the full list with classification suggestions. Agents never edit `.architecture/` by hand.
 
@@ -45,7 +45,7 @@ public class Order { ... }
 
 [ValueObject] public record Money(decimal Amount, string Currency);   // context inferred from the namespace
 [UseCase("Ordering")] public class PlaceOrderHandler { ... }          // outside the context's namespaces: name it
-[AcceptViolation("DDD002", Justification = "...")] public class Legacy { ... }   // accepted debt, replaces a baseline file
+[AcceptViolation(Rule.AnemicEntity, Justification = "...")] public class Legacy { ... }   // accepted debt, replaces a baseline file
 ```
 A role's context is, in order: the one it names, the context whose `Namespaces` match the type's namespace, or the only context declared in the same project. `[AcceptViolation]` on the assembly (with `Target` for a namespace or `A -> B` edge) covers project-level violations; `baseline_violations` writes them to `ArchitectureAnnotations.cs`.
 
@@ -67,7 +67,7 @@ This repo models itself the same way: `Core` (rules and model, no packages) ← 
 | `get_dependency_graph` | Project or namespace graph with Ca/Ce/instability/abstractness/distance and cycles |
 | `describe_types` | Per-type facts, paged |
 | `suggest_classification` | Heuristic role guesses with confidence; writes nothing |
-| `init_metadata`, `get_metadata`, `set_config` | Create, read and change `architecture.json` (incl. `contextMap`); `layers[].disabledRules` exempts one layer from a rule (the scaffolded `Tests` layer skips CA006). `get_metadata` shows contexts as materialized from the attributes |
+| `init_metadata`, `get_metadata`, `set_config` | Create, read and change `architecture.json` (incl. `contextMap`); `layers[].disabledRules` exempts one layer from a rule (the scaffolded `Tests` layer skips `NewOutsideCompositionRoot`). `get_metadata` shows contexts as materialized from the attributes |
 | `set_classification` | Bulk-write role attributes (`[ValueObject]`, `[UseCase("Ordering")]`, ...) onto type declarations; contexts and aggregates are edited in the code |
 | `check_architecture` | Run the rules; returns violation counts per rule and file plus heuristic 0-10 scores (`details: true` with `ruleIds` lists the violations) |
 | `simulate_change` | What-if on metadata only: violations introduced and resolved |
@@ -76,7 +76,12 @@ This repo models itself the same way: `Core` (rules and model, no packages) ← 
 Prompts `review`, `classify` and `evolve` carry the workflows.
 
 ## Rules
-CA001 dependency rule, CA002 frameworks in inner layers, CA003 cycles, CA004 stable dependencies, CA005 DTOs across use-case boundaries, CA006 composition root, DDD001-DDD008 (aggregates, anemic model, value objects, events, repositories, language, context mapping), META001-META003 model drift, ARCH001 an `[AcceptViolation]` that no longer hides anything (warning; `baseline_violations` removes such accepts).
+Rule ids are the members of the `Architecture.Rule` enum; `arch://rules` describes each one.
+
+- Clean Architecture: `DependencyPointsOutward`, `FrameworkInInnerLayer`, `DependencyCycle`, `UnstableDependency`, `UseCaseLeaksFrameworkType`, `NewOutsideCompositionRoot`
+- DDD: `AggregateHeldByReference`, `AnemicEntity`, `ValueObjectWithoutValueSemantics`, `DomainEventNotAFact`, `RepositoryForNonRoot`, `RepositoryMisplaced`, `TechnicalNameInDomain`, `UndeclaredContextDependency`
+- Model drift: `ModelUnknownReference`, `ModelUnclassifiedType`, `ModelUnlayeredProject`
+- `StaleAccept`: an `[AcceptViolation]` that no longer hides anything (warning; `baseline_violations` removes such accepts)
 
 The scores are heuristic: one point per satisfied quick-diagnostic row of the `clean-architecture` and `domain-driven-design` skills, mapped to 0-10.
 

@@ -41,7 +41,7 @@ public sealed class ArchTools(ArchitectureUseCases uc)
     public Task<LoadResult> LoadSolution([Description("Path to the .sln or .slnx")] string path, CancellationToken ct) =>
         Run(() => uc.LoadSolution(path, ct));
 
-    [McpServerTool(Name = "validate_model", ReadOnly = true), Description("Compare the architecture model (attributes in the code plus architecture.json) with the code. Lists drift (META001 unresolved names or typeof, META002 unclassified domain types, META003 projects in no layer) with concrete fixes. Call it after every code change.")]
+    [McpServerTool(Name = "validate_model", ReadOnly = true), Description("Compare the architecture model (attributes in the code plus architecture.json) with the code. Lists drift (ModelUnknownReference, ModelUnclassifiedType, ModelUnlayeredProject) with concrete fixes. Call it after every code change.")]
     public Task<ValidationResult> ValidateModel(CancellationToken ct) => Run(() => uc.ValidateModel(ct));
 
     [McpServerTool(Name = "get_dependency_graph", ReadOnly = true), Description("Dependency graph with Ca/Ce/instability, abstractness and distance (projects only) plus cycles. Refuses while the model is out of sync.")]
@@ -64,14 +64,14 @@ public sealed class ArchTools(ArchitectureUseCases uc)
     [McpServerTool(Name = "get_metadata", ReadOnly = true), Description("Read the model. section: omit for everything, 'layers' for architecture.json, 'decisions' for ADRs, or a bounded context name (as materialized from the attributes).")]
     public Task<object> GetMetadata(string? section = null, CancellationToken ct = default) => Run(() => uc.GetMetadata(section, ct));
 
-    [McpServerTool(Name = "set_config"), Description("Replace architecture.json (layers, composition root, forbidden namespaces per layer, disabled rules globally or per layer via layers[].disabledRules, e.g. CA006 for a Tests layer, and contextMap: relations between bounded contexts keyed by the upstream-using context). Read it with get_metadata('layers') first.")]
+    [McpServerTool(Name = "set_config"), Description("Replace architecture.json (layers, composition root, forbidden namespaces per layer, disabled rules globally or per layer via layers[].disabledRules, e.g. NewOutsideCompositionRoot for a Tests layer, and contextMap: relations between bounded contexts keyed by the upstream-using context). Read it with get_metadata('layers') first.")]
     public Task<string> SetConfig(ArchitectureConfig config, CancellationToken ct = default) => Run(() => uc.SetConfig(config, ct));
 
     [McpServerTool(Name = "set_classification"), Description("Batch-assign types to a bounded context with a role by writing the role attribute (e.g. [ValueObject]) on each type's declaration, replacing any role it had. The contexts must already be declared with [assembly: BoundedContext]. Aggregate members, events and repositories belong in the [AggregateRoot] attribute instead.")]
     public Task<string> SetClassification(ClassificationEntry[] entries, CancellationToken ct = default) => Run(() => uc.SetClassification(entries, ct));
 
     [McpServerTool(Name = "check_architecture", ReadOnly = true), Description("Run the rule catalogue (see resource arch://rules) against the model; returns violation counts per rule and file plus heuristic 0-10 scores. Drill down with ruleIds and details=true. Refuses while the model is out of sync.")]
-    public Task<CheckResult> CheckArchitecture([Description("Restrict to these rule ids")] string[]? ruleIds = null, bool includeBaselined = false,
+    public Task<CheckResult> CheckArchitecture([Description("Restrict to these rule ids")] Rule[]? ruleIds = null, bool includeBaselined = false,
         [Description("Also list every violation (message, line, fix hint); combine with ruleIds to keep it small")] bool details = false, CancellationToken ct = default) =>
         Run(() => uc.CheckArchitecture(ruleIds, includeBaselined, details, ct));
 
@@ -83,8 +83,8 @@ public sealed class ArchTools(ArchitectureUseCases uc)
         string context, string decision, string consequences, string[]? alternatives = null, CancellationToken ct = default) =>
         Run(() => uc.RecordDecision(title, status, context, decision, consequences, alternatives, ct));
 
-    [McpServerTool(Name = "baseline_violations"), Description("Accept the current violations (all, or only the given rules) so CI only fails on new ones: writes [AcceptViolation] on each violating type, or on the assembly (ArchitectureAnnotations.cs) for project-level violations. Also removes the [AcceptViolation]s of those rules that no longer match a violation (reported as ARCH001). Drift cannot be baselined: repair the model instead.")]
-    public Task<string> BaselineViolations(string[]? ruleIds = null, CancellationToken ct = default) => Run(() => uc.BaselineViolations(ruleIds, ct));
+    [McpServerTool(Name = "baseline_violations"), Description("Accept the current violations (all, or only the given rules) so CI only fails on new ones: writes [AcceptViolation] on each violating type, or on the assembly (ArchitectureAnnotations.cs) for project-level violations. Also removes the [AcceptViolation]s of those rules that no longer match a violation (reported as StaleAccept). Drift cannot be baselined: repair the model instead.")]
+    public Task<string> BaselineViolations(Rule[]? ruleIds = null, CancellationToken ct = default) => Run(() => uc.BaselineViolations(ruleIds, ct));
 }
 
 [McpServerResourceType]
@@ -128,11 +128,11 @@ public static class ArchPrompts
             (namespace Architecture, package/project Architecture.Attributes). Put [AggregateRoot(Members = ..., Invariants = ..., Events = ..., Repository = typeof(...))]
             on each root and [GlossaryTerm("Term", "meaning")] on the types the language names. Relations between contexts go in contextMap via set_config.
          4. set_classification for the remaining types (it writes the role attributes).
-         5. validate_model and check_architecture for META001/META002 and the DDD rules; fix what is wrong.
+         5. validate_model and check_architecture for ModelUnknownReference/ModelUnclassifiedType and the DDD rules; fix what is wrong.
          """;
 
     [McpServerPrompt(Name = "evolve"), Description("Fix a violation or change the architecture deliberately.")]
-    public static string Evolve([Description("Rule id or goal, e.g. CA001")] string goal) => $"""
+    public static string Evolve([Description("Rule id or goal, e.g. DependencyPointsOutward")] string goal) => $"""
          Work towards: {goal}.
          1. check_architecture, then check_architecture(ruleIds, details: true) for the rules involved; pick the violations that matter.
          2. simulate_change for any model change (layers, contexts, relations) and read what it introduces or resolves.

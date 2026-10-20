@@ -74,12 +74,22 @@ public sealed class GlossaryTermAttribute(string term, string meaning) : Attribu
     public Type[]? Symbols { get; set; }
 }
 
-/// <summary>Accepted debt: violations of <paramref name="ruleId"/> on this type (or, on the assembly, on <see cref="Target"/>
+/// <summary>The rules dotnet-architecture-mcp checks; see arch://rules for what each one flags.</summary>
+public enum Rule
+{
+    DependencyPointsOutward, FrameworkInInnerLayer, DependencyCycle, UnstableDependency, UseCaseLeaksFrameworkType, NewOutsideCompositionRoot,
+    AggregateHeldByReference, AnemicEntity, ValueObjectWithoutValueSemantics, DomainEventNotAFact, RepositoryForNonRoot, RepositoryMisplaced,
+    TechnicalNameInDomain, UndeclaredContextDependency,
+    ModelUnknownReference, ModelUnclassifiedType, ModelUnlayeredProject,
+    StaleAccept,
+}
+
+/// <summary>Accepted debt: violations of <paramref name="rule"/> on this type (or, on the assembly, on <see cref="Target"/>
 /// or the project itself) are not reported by default.</summary>
 [Conditional("ARCHITECTURE_ANNOTATIONS"), AttributeUsage(Targets.Types | AttributeTargets.Assembly, AllowMultiple = true)]
-public sealed class AcceptViolationAttribute(string ruleId) : Attribute
+public sealed class AcceptViolationAttribute(Rule rule) : Attribute
 {
-    public string RuleId { get; } = ruleId;
+    public Rule Rule { get; } = rule;
     public string? Justification { get; set; }
     /// <summary>The violation's symbol when it is not the annotated type or project, e.g. a namespace or <c>A -> B</c>.</summary>
     public string? Target { get; set; }

@@ -2,8 +2,8 @@ using System.Text.RegularExpressions;
 
 namespace Core;
 
-/// <param name="DisabledRules">Rules not reported for code in this layer (e.g. CA006 for tests). Drift rules cannot be disabled per layer.</param>
-public sealed record Layer(string Name, int Ring, string[] Projects, string[]? DisabledRules = null);
+/// <param name="DisabledRules">Rules not reported for code in this layer (e.g. NewOutsideCompositionRoot for tests). Drift rules cannot be disabled per layer.</param>
+public sealed record Layer(string Name, int Ring, string[] Projects, Rule[]? DisabledRules = null);
 
 public sealed record ArchitectureConfig(
     int SchemaVersion,
@@ -11,7 +11,7 @@ public sealed record ArchitectureConfig(
     string? CompositionRoot,
     Layer[] Layers,
     Dictionary<string, string[]> ForbiddenNamespaces,
-    string[] DisabledRules,
+    Rule[] DisabledRules,
     Dictionary<string, Relation[]>? ContextMap = null);
 
 public enum ElementKind { AggregateRoot, Entity, ValueObject, DomainEvent, DomainService, Repository, UseCase, Port, Adapter, Dto }
@@ -36,7 +36,7 @@ public sealed record ContextPatch(string Name, Subdomain? Subdomain = null, stri
 public sealed record ClassificationEntry(string Symbol, string Context, ElementKind Kind);
 
 /// <summary>The architecture model the rules need: architecture.json plus the contexts materialized from the attributes.</summary>
-/// <param name="Problems">META001 drift found while materializing (unresolved names and typeof arguments).</param>
+/// <param name="Problems">ModelUnknownReference drift found while materializing (unresolved names and typeof arguments).</param>
 public sealed record Model(ArchitectureConfig Config, BoundedContext[] Contexts, Violation[]? Problems = null);
 
 public static class Metadata
@@ -46,7 +46,7 @@ public static class Metadata
     public static string Fingerprint(Violation v) => $"{v.RuleId}|{v.File}|{v.Symbol}|{v.Message}";
 
     /// <summary>What [AcceptViolation] matches: every violation of the rule on the symbol.</summary>
-    public static string AcceptKey(string ruleId, string symbol) => $"{ruleId}|{symbol}";
+    public static string AcceptKey(Rule ruleId, string symbol) => $"{ruleId}|{symbol}";
 
     public static HashSet<string> Accepted(Facts f) => [.. f.Annotations.Accepted.Select(a => AcceptKey(a.RuleId, a.Symbol))];
 
@@ -122,13 +122,13 @@ public static class Metadata
     }
 
     /// <summary>Builds the model from architecture.json and the attributes in the code. Whatever does not resolve
-    /// (unknown context names, typeof of non-solution types, unplaceable types) becomes META001 in <see cref="Model.Problems"/>.</summary>
+    /// (unknown context names, typeof of non-solution types, unplaceable types) becomes ModelUnknownReference in <see cref="Model.Problems"/>.</summary>
     public static Model Materialize(Facts f, ArchitectureConfig config)
     {
         var a = f.Annotations;
         var problems = new List<Violation>();
-        void Bad(Site at, string symbol, string msg, string fix) => problems.Add(new("META001", Severity.Error, at.File, at.Line, symbol, msg, fix, at.Project));
-        void BadJson(string symbol, string msg) => problems.Add(new("META001", Severity.Error, $"{Dir}/architecture.json", null, symbol, msg, "Fix contextMap with set_config."));
+        void Bad(Site at, string symbol, string msg, string fix) => problems.Add(new(Rule.ModelUnknownReference, Severity.Error, at.File, at.Line, symbol, msg, fix, at.Project));
+        void BadJson(string symbol, string msg) => problems.Add(new(Rule.ModelUnknownReference, Severity.Error, $"{Dir}/architecture.json", null, symbol, msg, "Fix contextMap with set_config."));
 
         foreach (var e in a.Errors) Bad(e.At, e.Symbol, e.Message, "Point the attribute at an existing source type or remove the argument.");
         var known = f.Types.Select(t => t.Fqn).ToHashSet();

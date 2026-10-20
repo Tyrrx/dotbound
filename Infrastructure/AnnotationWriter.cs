@@ -33,7 +33,7 @@ public sealed class AnnotationWriter : IAnnotationWriter
         var types = Types(facts);
         var pending = violations.DistinctBy(v => Metadata.AcceptKey(v.RuleId, v.Symbol)).ToList();
         foreach (var file in pending.Where(v => types.ContainsKey(v.Symbol)).GroupBy(v => types[v.Symbol].File))
-            Edit(Path.Combine(facts.Root, file.Key), unit => file.Aggregate(unit, (u, v) => Annotate(u, v.Symbol, _ => false, $"AcceptViolation({Literal(v.RuleId)})")));
+            Edit(Path.Combine(facts.Root, file.Key), unit => file.Aggregate(unit, (u, v) => Annotate(u, v.Symbol, _ => false, $"AcceptViolation(Rule.{v.RuleId})")));
 
         // project-level symbols (a project, namespace or "A -> B" edge) go on the assembly of the project they belong to
         string ProjectOf(Violation v) =>
@@ -45,7 +45,7 @@ public sealed class AnnotationWriter : IAnnotationWriter
             Edit(path, unit =>
             {
                 var eol = Eol(unit);
-                var lists = project.Select(v => Parse($"assembly: AcceptViolation({Literal(v.RuleId)}{(v.Symbol == project.Key ? "" : $", Target = {Literal(v.Symbol)}")})")
+                var lists = project.Select(v => Parse($"assembly: AcceptViolation(Rule.{v.RuleId}{(v.Symbol == project.Key ? "" : $", Target = {Literal(v.Symbol)}")})")
                     .WithTrailingTrivia(SyntaxFactory.EndOfLine(eol)));
                 return AddUsing(unit.AddAttributeLists([.. lists]), eol);
             });
@@ -61,7 +61,7 @@ public sealed class AnnotationWriter : IAnnotationWriter
             {
                 bool Doomed(AttributeSyntax a) => ShortName(a.Name) == "AcceptViolation"
                     && file.Any(x => x.At.Line == a.GetLocation().GetLineSpan().StartLinePosition.Line + 1
-                                     && a.ArgumentList?.Arguments.FirstOrDefault()?.Expression is LiteralExpressionSyntax l && l.Token.ValueText == x.RuleId);
+                                     && a.ArgumentList?.Arguments.FirstOrDefault()?.Expression is MemberAccessExpressionSyntax r && r.Name.Identifier.ValueText == x.RuleId.ToString());
                 var eol = Eol(unit);
                 unit = unit.ReplaceNodes(unit.DescendantNodes().OfType<AttributeSyntax>().Where(Doomed), (_, a) => a.WithAdditionalAnnotations(Drop));
                 // one owner at a time: a type declaration is rebuilt as a whole, an assembly-level list is trimmed or dropped
@@ -146,7 +146,7 @@ public sealed class AnnotationWriter : IAnnotationWriter
         return s.EndsWith("Attribute") ? s[..^"Attribute".Length] : s;
     }
 
-    /// <summary>One attribute list from its text, e.g. <c>ValueObject</c> or <c>assembly: AcceptViolation("CA004")</c>.</summary>
+    /// <summary>One attribute list from its text, e.g. <c>ValueObject</c> or <c>assembly: AcceptViolation(Rule.UnstableDependency)</c>.</summary>
     static AttributeListSyntax Parse(string attribute) =>
         SyntaxFactory.ParseCompilationUnit($"[{attribute}]" + (attribute.StartsWith("assembly:") ? "" : " class X {}"))
             .DescendantNodes().OfType<AttributeListSyntax>().First().WithoutTrivia();

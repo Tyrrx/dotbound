@@ -11,4 +11,7 @@
         <ProjectReference Include="../Core/Core.csproj" />
     </ItemGroup>
 
+    <ItemGroup>
+        <Using Include="Architecture.Rule" Alias="Rule" />
+    </ItemGroup>
 </Project>

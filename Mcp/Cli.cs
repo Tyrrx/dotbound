@@ -84,7 +84,7 @@ public sealed class CheckCommand : AsyncCommand<CheckSettings>
         {
             var table = new Table().AddColumns("Rule", "Severity", "Location", "Message");
             foreach (var v in result.Violations)
-                table.AddRow(v.RuleId, v.Severity.ToString(), v.File is null ? "-" : $"{v.File}:{v.Line}", Markup.Escape(v.Message));
+                table.AddRow(v.RuleId.ToString(), v.Severity.ToString(), v.File is null ? "-" : $"{v.File}:{v.Line}", Markup.Escape(v.Message));
             AnsiConsole.Write(table);
         }
         AnsiConsole.MarkupLineInterpolated($"Clean Architecture {result.Scores.CleanArchitecture}/10 · DDD {result.Scores.DomainDrivenDesign}/10 · {result.Baselined} baselined");

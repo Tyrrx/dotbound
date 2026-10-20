@@ -12,7 +12,7 @@ public sealed record RoleDecl(string Type, ElementKind Kind, string? Context, st
 public sealed record TermDecl(string Term, string Meaning, string? Context, string[] Symbols, string? Type, Site At);
 
 /// <summary>Accepted violations of <paramref name="RuleId"/> on <paramref name="Symbol"/> (a type, project, namespace or edge).</summary>
-public sealed record AcceptDecl(string RuleId, string Symbol, string? Justification, Site At);
+public sealed record AcceptDecl(Rule RuleId, string Symbol, string? Justification, Site At);
 
 /// <summary>An attribute argument that does not resolve, e.g. typeof of a type that no longer exists.</summary>
 public sealed record AnnotationError(string Symbol, string Message, Site At);

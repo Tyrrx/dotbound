@@ -13,4 +13,7 @@
         <PackageReference Include="Microsoft.Build.Framework" Version="17.11.48" ExcludeAssets="runtime" PrivateAssets="all" />
         <ProjectReference Include="../Mcp/Mcp.csproj" />
     </ItemGroup>
+    <ItemGroup>
+        <Using Include="Architecture.Rule" Alias="Rule" />
+    </ItemGroup>
 </Project>

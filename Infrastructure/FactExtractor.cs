@@ -130,8 +130,12 @@ public static class FactExtractor
             case "GlossaryTerm" when Pos(0) is { } term:
                 acc.Terms.Add(new(term, Pos(1) ?? "", Str(Arg("Context")), [.. self is null ? [] : new[] { self }, .. Types(Arg("Symbols"))], self, at));
                 break;
-            case "AcceptViolation" when Pos(0) is { } rule:
-                acc.Accepted.Add(new(rule, Str(Arg("Target")) ?? self ?? project, Str(Arg("Justification")), at));
+            // by member name, not value: the user's attributes version may order the enum differently
+            case "AcceptViolation" when ctor is [{ Kind: TypedConstantKind.Enum, Type: INamedTypeSymbol e } c]:
+                var member = e.GetMembers().OfType<IFieldSymbol>().FirstOrDefault(x => Equals(x.ConstantValue, c.Value))?.Name;
+                if (Enum.TryParse<Rule>(member, out var rule))
+                    acc.Accepted.Add(new(rule, Str(Arg("Target")) ?? self ?? project, Str(Arg("Justification")), at));
+                else acc.Errors.Add(new(member ?? $"{c.Value}", $"[AcceptViolation] names rule {member ?? $"{c.Value}"}, which this tool does not know.", at));
                 break;
             case var role when self is not null && Roles.TryGetValue(role, out var kind):
                 acc.Roles.Add(new(self, kind, Pos(0), Types(Arg("Members")), Strs(Arg("Invariants")), Types(Arg("Events")), Type(Arg("Repository")), at));
