@@ -17,7 +17,7 @@
             version = "0.1.0";
             src = pkgs.lib.fileset.toSource {
               root = ./.;
-              fileset = pkgs.lib.fileset.unions [ ./Core ./Application ./Infrastructure ./Mcp ./global.json ];
+              fileset = pkgs.lib.fileset.unions [ ./Architecture.Attributes ./Core ./Application ./Infrastructure ./Mcp ./global.json ];
             };
             projectFile = "Mcp/Mcp.csproj";
             nugetDeps = ./deps.json;
