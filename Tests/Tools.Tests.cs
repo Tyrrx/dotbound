@@ -1,8 +1,13 @@
 using System.Text.Json;
+using Core;
+using Infrastructure;
+using Mcp;
 using ModelContextProtocol;
 using ModelContextProtocol.Client;
 using ModelContextProtocol.Protocol;
 using Xunit;
+
+namespace Tests;
 
 public class ToolTests
 {

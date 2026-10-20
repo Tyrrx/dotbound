@@ -1,5 +1,7 @@
 using System.Text.RegularExpressions;
 
+namespace Core;
+
 public enum Severity { Info, Warning, Error }
 
 /// <param name="Project">The project whose code breaks the rule; decides which layer's disabledRules apply.</param>
@@ -56,9 +58,9 @@ public sealed class Index
 
     public string? ContextOf(string fqn) =>
         Classified.TryGetValue(fqn, out var c) ? c.Context
-        : Types.TryGetValue(fqn, out var t)
-            ? _contexts.FirstOrDefault(x => x.Namespaces.Any(g => Metadata.Glob(g, t.Namespace)))?.Name
-            : null;
+            : Types.TryGetValue(fqn, out var t)
+                ? _contexts.FirstOrDefault(x => x.Namespaces.Any(g => Metadata.Glob(g, t.Namespace)))?.Name
+                : null;
 
     public IEnumerable<TypeFact> OfKind(ElementKind k) =>
         Classified.Where(kv => kv.Value.Kind == k && Types.ContainsKey(kv.Key)).Select(kv => Types[kv.Key]);
@@ -120,7 +122,7 @@ public static class Rules
         foreach (var to in p.References)
         {
             if (Metadata.LayerOf(c, p.Name) is not { } from || Metadata.LayerOf(c, to) is not { } target
-                || target.Ring <= from.Ring) continue;
+                                                            || target.Ring <= from.Ring) continue;
             var use = f.Refs.FirstOrDefault(r => r.FromProject == p.Name && r.ToProject == to);
             yield return new("CA001", Severity.Error, use?.File, use?.Line, p.Name,
                 $"{p.Name} ({from.Name}) depends on {to} ({target.Name}), which is an outer layer.",
@@ -196,7 +198,7 @@ public static class Rules
         foreach (var n in f.Creations)
         {
             if (n.FromProject == c.CompositionRoot || LayerName(c, n.ToProject) != "Infrastructure"
-                || LayerName(c, n.FromProject) == "Infrastructure") continue;
+                                                   || LayerName(c, n.FromProject) == "Infrastructure") continue;
             yield return new("CA006", Severity.Warning, n.File, n.Line, n.FromType,
                 $"{n.FromType} instantiates Infrastructure type {n.ToType} outside the composition root ({c.CompositionRoot}).",
                 "Depend on an interface and let the composition root construct the implementation.", n.FromProject);
@@ -290,13 +292,13 @@ public static class Rules
             var toCtx = m.Contexts.First(c => c.Name == to);
             var project = ix.Types.GetValueOrDefault(r.FromType)?.Project;
             var rel = fromCtx.Relations.FirstOrDefault(x => x.To == to)
-                ?? toCtx.Relations.FirstOrDefault(x => x.To == from && x.Pattern is ContextPattern.Partnership or ContextPattern.SharedKernel);
+                      ?? toCtx.Relations.FirstOrDefault(x => x.To == from && x.Pattern is ContextPattern.Partnership or ContextPattern.SharedKernel);
             if (rel is null)
                 yield return new("DDD008", Severity.Warning, r.File, r.Line, r.FromType,
                     $"{r.FromType} ({from}) references {r.ToType} ({to}) but {from} declares no relation to {to}.",
                     $"Declare the relation in contexts/{from}.json (and an ACL if {to}'s model must not leak in).", project);
             else if (rel.Via is { } via && ix.Types.TryGetValue(via, out var acl)
-                     && !(ix.Types.TryGetValue(r.FromType, out var ft) && ft.Namespace == acl.Namespace))
+                                        && !(ix.Types.TryGetValue(r.FromType, out var ft) && ft.Namespace == acl.Namespace))
                 yield return new("DDD008", Severity.Warning, r.File, r.Line, r.FromType,
                     $"{r.FromType} ({from}) uses {r.ToType} ({to}) directly instead of through {via}.",
                     "Route the access through the declared anti-corruption layer.", project);
@@ -318,8 +320,8 @@ public static class Rules
     {
         if (m.Contexts.Length == 0) yield break;
         foreach (var t in ix.Types.Values.Where(t => t is { IsPublic: true, IsNested: false, IsStatic: false }
-                     && t.Kind is not ("enum" or "delegate") && LayerName(m.Config, t.Project) == "Domain"
-                     && !t.Bases.Contains("System.Exception") && !ix.Classified.ContainsKey(t.Fqn)))
+                                                     && t.Kind is not ("enum" or "delegate") && LayerName(m.Config, t.Project) == "Domain"
+                                                     && !t.Bases.Contains("System.Exception") && !ix.Classified.ContainsKey(t.Fqn)))
             yield return At("META002", Severity.Error, t, $"Public domain type {t.Fqn} is not in the model.",
                 "Classify it with set_classification (see the classify prompt).");
     }
@@ -344,24 +346,24 @@ public static class Rules
 
         var ca = layered ? CaBands[
             Row(Clean("CA001"), "CA001 dependencies point inward") + Row(Clean("CA002"), "CA002 frameworks confined to outer layers")
-            + Row(Clean("CA003"), "CA003 no dependency cycles") + Row(Clean("CA004"), "CA004 depend toward stability")
-            + Row(Clean("CA005"), "CA005 use cases speak DTOs") + Row(Clean("CA006"), "CA006 composition root wires infrastructure")
-            + Row(m.Config.CompositionRoot is not null, "composition root configured")] : 0;
+                                                                   + Row(Clean("CA003"), "CA003 no dependency cycles") + Row(Clean("CA004"), "CA004 depend toward stability")
+                                                                   + Row(Clean("CA005"), "CA005 use cases speak DTOs") + Row(Clean("CA006"), "CA006 composition root wires infrastructure")
+                                                                   + Row(m.Config.CompositionRoot is not null, "composition root configured")] : 0;
         if (!layered) failed.Add("no project matches a layer: fix layers in architecture.json");
 
         var cores = m.Contexts.Where(c => c.Subdomain == Subdomain.Core).ToList();
         var aggregates = m.Contexts.SelectMany(c => c.Aggregates).ToList();
         var rows = Row(Clean("DDD007"), "DDD007 domain language, no technical names")
-            + Row(m.Contexts.Length > 0 && ix.Classified.Count > 0, "bounded contexts defined and types classified")
-            + Row(Clean("DDD001"), "DDD001 aggregates reference each other by ID")
-            + Row(Clean("DDD002") && ix.Classified.Count > 0, "DDD002 behaviour-rich entities")
-            + Row(aggregates.Count > 0 && (aggregates.Count < 2 || aggregates.Any(a => a.Events.Length > 0)), "domain events for cross-aggregate flow")
-            + Row(Clean("DDD008") && m.Contexts.Length > 0, "DDD008 context boundaries respected")
-            + Row(cores.Count > 0, "core subdomain identified");
+                   + Row(m.Contexts.Length > 0 && ix.Classified.Count > 0, "bounded contexts defined and types classified")
+                   + Row(Clean("DDD001"), "DDD001 aggregates reference each other by ID")
+                   + Row(Clean("DDD002") && ix.Classified.Count > 0, "DDD002 behaviour-rich entities")
+                   + Row(aggregates.Count > 0 && (aggregates.Count < 2 || aggregates.Any(a => a.Events.Length > 0)), "domain events for cross-aggregate flow")
+                   + Row(Clean("DDD008") && m.Contexts.Length > 0, "DDD008 context boundaries respected")
+                   + Row(cores.Count > 0, "core subdomain identified");
         var coreRoots = cores.SelectMany(c => c.Aggregates).Select(a => a.Root).Where(ix.Types.ContainsKey).ToList();
         var depth = (coreRoots.Count > 0 && coreRoots.All(r => ix.Types[r].BehaviourMethods > 0) ? 1 : 0)
-            + (aggregates.Count > 0 && aggregates.All(a => a.Invariants.Length > 0) ? 1 : 0)
-            + (m.Contexts.Any(c => c.Glossary.Length > 0) && Clean("META001") && Clean("DDD007") ? 1 : 0);
+                    + (aggregates.Count > 0 && aggregates.All(a => a.Invariants.Length > 0) ? 1 : 0)
+                    + (m.Contexts.Any(c => c.Glossary.Length > 0) && Clean("META001") && Clean("DDD007") ? 1 : 0);
         return new Scores(ca, Math.Min(10, rows + depth), [.. failed]);
     }
 }

@@ -1,4 +1,7 @@
+using Core;
 using Xunit;
+
+namespace Tests;
 
 public class RuleTests
 {

@@ -1,3 +1,5 @@
+namespace Core;
+
 public sealed record Suggestion(string Symbol, ElementKind? Kind, string? Layer, double Confidence, string Reason);
 
 /// <summary>Heuristic role guesses. Never decides anything: the agent confirms with set_classification.</summary>

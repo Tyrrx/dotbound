@@ -1,3 +1,4 @@
+namespace Core;
 
 /// <summary>One symbol use, deduped per (project, namespace, target assembly, target namespace, file).</summary>
 public sealed record Ref(string FromProject, string FromNs, string ToAssembly, string? ToProject, string ToNs, string File, int Line);

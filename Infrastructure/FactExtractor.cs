@@ -1,6 +1,9 @@
+using Core;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Microsoft.CodeAnalysis.MSBuild;
+
+namespace Infrastructure;
 
 /// <summary>Extracts <see cref="Facts"/> from a Roslyn solution.</summary>
 public static class FactExtractor

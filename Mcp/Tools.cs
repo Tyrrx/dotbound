@@ -1,13 +1,17 @@
 using System.ComponentModel;
-using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.Json.Schema;
+using Core;
+using Infrastructure;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using ModelContextProtocol;
 using ModelContextProtocol.Protocol;
 using ModelContextProtocol.Server;
+using Index = Core.Index;
+
+namespace Mcp;
 
 public sealed record LoadResult(string Solution, string[] Projects, bool HasMetadata, string[] LoadDiagnostics);
 public sealed record Node(string Name, int Ca, int Ce, double Instability, double? Abstractness, double? Distance);
@@ -246,7 +250,7 @@ public static class ArchResources
 {
     [McpServerResource(UriTemplate = "arch://rules", Name = "rules", MimeType = "text/markdown"), Description("The rule catalogue and where each rule comes from.")]
     public static string Rules() =>
-        "| Rule | Source | Check |\n|---|---|---|\n" + string.Join("\n", global::Rules.Catalogue.Select(r => $"| {r.Id} | {r.Source} | {r.Check} |"));
+        "| Rule | Source | Check |\n|---|---|---|\n" + string.Join("\n", global::Core.Rules.Catalogue.Select(r => $"| {r.Id} | {r.Source} | {r.Check} |"));
 
     [McpServerResource(UriTemplate = "arch://schema", Name = "schema", MimeType = "application/json"), Description("JSON Schemas of the files under .architecture/.")]
     public static string Schema()
@@ -267,39 +271,39 @@ public static class ArchPrompts
 {
     [McpServerPrompt(Name = "review"), Description("Assess a solution against Clean Architecture and DDD.")]
     public static string Review([Description("Path to the .sln/.slnx")] string solution) => $"""
-        Review the architecture of {solution}.
-        1. load_solution; stop and report if loadDiagnostics is non-empty.
-        2. If get_metadata fails, run init_metadata, then review layers and compositionRoot with the user and fix them via set_config.
-        3. check_architecture for the overview (counts per rule and file), then check_architecture(ruleIds, details: true) for each rule worth explaining.
-           Explain each failing row in scores.failedRows in plain language and cite the fixHint.
-        4. Propose the three changes with the best payoff. Do not edit code or metadata without confirmation.
-        """;
+         Review the architecture of {solution}.
+         1. load_solution; stop and report if loadDiagnostics is non-empty.
+         2. If get_metadata fails, run init_metadata, then review layers and compositionRoot with the user and fix them via set_config.
+         3. check_architecture for the overview (counts per rule and file), then check_architecture(ruleIds, details: true) for each rule worth explaining.
+            Explain each failing row in scores.failedRows in plain language and cite the fixHint.
+         4. Propose the three changes with the best payoff. Do not edit code or metadata without confirmation.
+         """;
 
     [McpServerPrompt(Name = "classify"), Description("Classify domain types into bounded contexts and roles.")]
     public static string Classify([Description("Optional glob on project/namespace")] string? scope = null) => $"""
-        Classify the types{(scope is null ? "" : $" matching {scope}")}.
-        1. suggest_classification and describe_types for the scope.
-        2. Propose bounded contexts (name, subdomain core/supporting/generic, namespaces) and ask the user to confirm; the server only suggests roles, you decide.
-        3. upsert_context for each context (aggregates with invariants, glossary, relations), then set_classification for the remaining types.
-        4. check_architecture for META001/META002 and the DDD rules; fix what is wrong in the metadata.
-        """;
+         Classify the types{(scope is null ? "" : $" matching {scope}")}.
+         1. suggest_classification and describe_types for the scope.
+         2. Propose bounded contexts (name, subdomain core/supporting/generic, namespaces) and ask the user to confirm; the server only suggests roles, you decide.
+         3. upsert_context for each context (aggregates with invariants, glossary, relations), then set_classification for the remaining types.
+         4. check_architecture for META001/META002 and the DDD rules; fix what is wrong in the metadata.
+         """;
 
     [McpServerPrompt(Name = "evolve"), Description("Fix a violation or change the architecture deliberately.")]
     public static string Evolve([Description("Rule id or goal, e.g. CA001")] string goal) => $"""
-        Work towards: {goal}.
-        1. check_architecture, then check_architecture(ruleIds, details: true) for the rules involved; pick the violations that matter.
-        2. simulate_change for any model change (layers, contexts, relations) and read what it introduces or resolves.
-        3. Refactor the code with your refactoring tools.
-        4. validate_model. Repair every drift item with rename_symbols, set_classification, upsert_context or set_config until the model is in sync.
-        5. check_architecture again: the violation must be gone and no new one introduced.
-        6. record_decision for every decision that was not obvious (alternatives included). Use baseline_violations only for debt the user explicitly accepts.
-        """;
+         Work towards: {goal}.
+         1. check_architecture, then check_architecture(ruleIds, details: true) for the rules involved; pick the violations that matter.
+         2. simulate_change for any model change (layers, contexts, relations) and read what it introduces or resolves.
+         3. Refactor the code with your refactoring tools.
+         4. validate_model. Repair every drift item with rename_symbols, set_classification, upsert_context or set_config until the model is in sync.
+         5. check_architecture again: the violation must be gone and no new one introduced.
+         6. record_decision for every decision that was not obvious (alternatives included). Use baseline_violations only for debt the user explicitly accepts.
+         """;
 
     public const string Instructions = """
-        This server keeps an architecture model of a .NET solution in .architecture/ (layers, bounded contexts, classifications, decisions) and checks the code against it.
-        The model must always describe the code. Every tool re-reads changed files; check_architecture, get_dependency_graph, simulate_change,
-        record_decision and baseline_violations refuse with MODEL OUT OF SYNC while it does not.
-        After every code change call validate_model and repair the model with rename_symbols, set_classification, upsert_context or set_config
-        before doing anything else. Never edit the files under .architecture/ by hand; the tools validate every symbol.
-        """;
+                                       This server keeps an architecture model of a .NET solution in .architecture/ (layers, bounded contexts, classifications, decisions) and checks the code against it.
+                                       The model must always describe the code. Every tool re-reads changed files; check_architecture, get_dependency_graph, simulate_change,
+                                       record_decision and baseline_violations refuse with MODEL OUT OF SYNC while it does not.
+                                       After every code change call validate_model and repair the model with rename_symbols, set_classification, upsert_context or set_config
+                                       before doing anything else. Never edit the files under .architecture/ by hand; the tools validate every symbol.
+                                       """;
 }

@@ -1,5 +1,9 @@
 using System.Runtime.CompilerServices;
+using Core;
+using Infrastructure;
 using Microsoft.Build.Locator;
+
+namespace Tests;
 
 /// <summary>Loads fixture solutions once per run and copies them for tests that write metadata.</summary>
 public static class Fixture

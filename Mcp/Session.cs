@@ -1,7 +1,11 @@
+using Core;
+using Infrastructure;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.MSBuild;
 using Microsoft.CodeAnalysis.Text;
 using ModelContextProtocol;
+
+namespace Mcp;
 
 /// <summary>
 /// Keeps one solution open between tool calls and re-reads it from disk whenever files changed,

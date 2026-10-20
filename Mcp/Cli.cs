@@ -1,6 +1,10 @@
 using System.ComponentModel;
+using Core;
+using Infrastructure;
 using Spectre.Console;
 using Spectre.Console.Cli;
+
+namespace Mcp;
 
 public class SolutionSettings : CommandSettings
 {

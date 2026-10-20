@@ -1,5 +1,7 @@
 using System.Text.RegularExpressions;
 
+namespace Core;
+
 /// <param name="DisabledRules">Rules not reported for code in this layer (e.g. CA006 for tests). Drift rules cannot be disabled per layer.</param>
 public sealed record Layer(string Name, int Ring, string[] Projects, string[]? DisabledRules = null);
 

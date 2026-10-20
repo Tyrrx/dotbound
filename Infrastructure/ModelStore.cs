@@ -2,6 +2,9 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Text.Json.Serialization.Metadata;
 using System.Text.RegularExpressions;
+using Core;
+
+namespace Infrastructure;
 
 /// <summary>Reads and writes the model under <c>.architecture/</c>.</summary>
 public static class ModelStore
@@ -34,13 +37,13 @@ public static class ModelStore
 
     public static BoundedContext[] LoadContexts(string root) =>
         !Directory.Exists(ContextsDir(root)) ? [] :
-        [.. Directory.EnumerateFiles(ContextsDir(root), "*.json").Order().Select(f => Read<BoundedContext>(f)!)];
+            [.. Directory.EnumerateFiles(ContextsDir(root), "*.json").Order().Select(f => Read<BoundedContext>(f)!)];
 
     public static Model? LoadModel(string root) => Load(root) is { } c ? new Model(c, LoadContexts(root)) : null;
 
     public static Adr[] LoadDecisions(string root) =>
         !Directory.Exists(DecisionsDir(root)) ? [] :
-        [.. Directory.EnumerateFiles(DecisionsDir(root), "*.json").Order().Select(f => Read<Adr>(f)!)];
+            [.. Directory.EnumerateFiles(DecisionsDir(root), "*.json").Order().Select(f => Read<Adr>(f)!)];
 
     /// <summary>Scaffolds architecture.json; returns null (and writes nothing) if it already exists.</summary>
     public static ArchitectureConfig? Init(string root, string solutionFile, IEnumerable<string> projectNames)

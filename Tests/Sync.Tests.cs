@@ -1,5 +1,9 @@
+using Core;
+using Infrastructure;
 using ModelContextProtocol;
 using Xunit;
+
+namespace Tests;
 
 /// <summary>The model must always describe the code: edits are picked up, drift blocks the model-based tools until repaired.</summary>
 public class SyncTests

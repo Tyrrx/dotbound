@@ -1,3 +1,5 @@
+namespace Core;
+
 public sealed record Candidate(string Symbol, string Reason, double Confidence);
 public sealed record DriftFix(string RuleId, string Symbol, string Problem, string Tool, Candidate[] Candidates, Suggestion? Suggestion);
 public sealed record ValidationResult(bool InSync, Violation[] Drift, DriftFix[] Fixes, string Instructions);
@@ -22,8 +24,8 @@ public static class Validate
         "META002" => new(v.RuleId, v.Symbol, v.Message, "set_classification", [],
             Suggest.For(f, m, v.Symbol, includeClassified: false).FirstOrDefault(s => s.Symbol == v.Symbol)),
         _ => new(v.RuleId, v.Symbol, v.Message, "set_config",
-            [.. m.Config.Layers.Where(l => v.Symbol.Contains(l.Name, StringComparison.OrdinalIgnoreCase))
-                .Select(l => new Candidate(l.Name, "project name contains the layer name", 0.6))], null),
+        [.. m.Config.Layers.Where(l => v.Symbol.Contains(l.Name, StringComparison.OrdinalIgnoreCase))
+            .Select(l => new Candidate(l.Name, "project name contains the layer name", 0.6))], null),
     };
 
     /// <summary>A type named in the model is gone: find where it moved or what it was renamed to.</summary>
