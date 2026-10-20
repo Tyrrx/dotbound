@@ -84,6 +84,61 @@ public static class FactExtractor
             Path.GetRelativePath(root, loc.GetLineSpan().Path).Replace('\\', '/'), loc.GetLineSpan().StartLinePosition.Line + 1);
     }
 
+    /// <summary>The project defining the architecture attributes is tooling, not part of the analysed architecture.</summary>
+    const string AttributesProject = "Architecture.Attributes";
+
+    static readonly Dictionary<string, ElementKind> Roles = Enum.GetValues<ElementKind>().ToDictionary(k => k.ToString());
+
+    sealed class Found
+    {
+        public readonly List<ContextDecl> Contexts = [];
+        public readonly List<RoleDecl> Roles = [];
+        public readonly List<TermDecl> Terms = [];
+        public readonly List<AcceptDecl> Accepted = [];
+        public readonly List<AnnotationError> Errors = [];
+        public Annotations ToAnnotations() => new([.. Contexts], [.. Roles], [.. Terms], [.. Accepted], [.. Errors]);
+    }
+
+    /// <summary>Reads one attribute if it is an architecture attribute (namespace <c>Architecture</c>); <paramref name="type"/> is null on the assembly.</summary>
+    static void Read(AttributeData a, INamedTypeSymbol? type, Compilation comp, string project, string root, Found acc)
+    {
+        if (a.AttributeClass is not { ContainingNamespace: { Name: "Architecture", ContainingNamespace.IsGlobalNamespace: true } } cls
+            || !cls.Name.EndsWith("Attribute") || a.ApplicationSyntaxReference?.GetSyntax() is not AttributeSyntax syntax) return;
+        var name = cls.Name[..^"Attribute".Length];
+        var span = syntax.GetLocation().GetLineSpan();
+        var at = new Site(project, Path.GetRelativePath(root, span.Path).Replace('\\', '/'), span.StartLinePosition.Line + 1);
+
+        // typeof of a type that does not exist is dropped from AttributeData, so look at the syntax
+        var model = comp.GetSemanticModel(syntax.SyntaxTree);
+        foreach (var x in syntax.DescendantNodes().OfType<TypeOfExpressionSyntax>().Where(x => model.GetTypeInfo(x.Type).Type is null or { TypeKind: TypeKind.Error }))
+            acc.Errors.Add(new($"typeof({x.Type})", $"[{name}] refers to {x.Type}, which does not exist.", at));
+
+        var ctor = a.ConstructorArguments;
+        string? Pos(int i) => ctor.Length > i && ctor[i].Kind != TypedConstantKind.Array ? ctor[i].Value as string : null;
+        TypedConstant? Arg(string n) => a.NamedArguments.FirstOrDefault(x => x.Key == n) is { Key: not null } kv ? kv.Value : null;
+        string? Str(TypedConstant? v) => v is { Kind: not TypedConstantKind.Array, Value: string x } ? x : null;
+        string[] Strs(TypedConstant? v) => v is { Kind: TypedConstantKind.Array, IsNull: false } x ? [.. x.Values.Select(e => e.Value as string).OfType<string>()] : [];
+        string? Type(TypedConstant? v) => v is { Value: ITypeSymbol { TypeKind: not TypeKind.Error } t } ? Fmt(t) : null;
+        string[] Types(TypedConstant? v) => v is { Kind: TypedConstantKind.Array, IsNull: false } x ? [.. x.Values.Select(e => Type(e)).OfType<string>()] : [];
+        var self = type is null ? null : Fmt(type);
+
+        switch (name)
+        {
+            case "BoundedContext" when Pos(0) is { } context && ctor.Length == 2 && ctor[1].Value is int subdomain:
+                acc.Contexts.Add(new(context, (Subdomain)subdomain, Str(Arg("Vision")), Strs(Arg("Namespaces")), at));
+                break;
+            case "GlossaryTerm" when Pos(0) is { } term:
+                acc.Terms.Add(new(term, Pos(1) ?? "", Str(Arg("Context")), [.. self is null ? [] : new[] { self }, .. Types(Arg("Symbols"))], self, at));
+                break;
+            case "AcceptViolation" when Pos(0) is { } rule:
+                acc.Accepted.Add(new(rule, Str(Arg("Target")) ?? self ?? project, Str(Arg("Justification")), at));
+                break;
+            case var role when self is not null && Roles.TryGetValue(role, out var kind):
+                acc.Roles.Add(new(self, kind, Pos(0), Types(Arg("Members")), Strs(Arg("Invariants")), Types(Arg("Events")), Type(Arg("Repository")), at));
+                break;
+        }
+    }
+
     // ponytail: multi-targeted projects load once per TFM; we keep the first.
     /// <summary>One-shot load (CLI). The MCP session keeps its workspace open instead, see <see cref="SolutionSession"/>.</summary>
     public static async Task<Facts> LoadAsync(string solutionPath, CancellationToken ct = default)
@@ -99,10 +154,12 @@ public static class FactExtractor
     {
         var solutionPath = sln.FilePath!;
         var root = Path.GetDirectoryName(solutionPath)!;
-        var diags = loadDiagnostics.ToList();
+        // ponytail: MSBuildWorkspace warns that the attributes project has no matching metadata reference although the attributes
+        // resolve fine; it is tooling we skip anyway, so the warning would only make a complete load look partial.
+        var diags = loadDiagnostics.Where(d => !d.Contains(AttributesProject + ".csproj")).ToList();
 
-        var projects = sln.Projects.GroupBy(p => p.FilePath).Select(g => g.First()).ToList();
         string NameOf(Project p) => Path.GetFileNameWithoutExtension(p.FilePath)!;
+        var projects = sln.Projects.GroupBy(p => p.FilePath).Select(g => g.First()).Where(p => NameOf(p) != AttributesProject).ToList();
         var byId = projects.ToDictionary(p => p.Id, NameOf);
         var assemblyToProject = new Dictionary<string, string>();
         var facts = new List<ProjectFact>();
@@ -111,6 +168,7 @@ public static class FactExtractor
         var typeRefs = new List<TypeRef>();
         var creations = new List<Creation>();
         var compilations = new Dictionary<string, Compilation>();
+        var found = new Found();
 
         foreach (var p in projects)
         {
@@ -127,8 +185,11 @@ public static class FactExtractor
             facts.Add(new ProjectFact(NameOf(p),
                 p.ProjectReferences.Select(r => byId.GetValueOrDefault(r.ProjectId)).OfType<string>().Distinct().ToArray(),
                 top.Count,
-                top.Count(t => t.TypeKind == TypeKind.Interface || t.IsAbstract)));
+                top.Count(t => t.TypeKind == TypeKind.Interface || t.IsAbstract),
+                Path.GetRelativePath(root, Path.GetDirectoryName(p.FilePath)!).Replace('\\', '/')));
             types.AddRange(named.Select(t => BuildType(t, NameOf(p), root)));
+            foreach (var a in comp.Assembly.GetAttributes()) Read(a, null, comp, NameOf(p), root, found);
+            foreach (var t in named) foreach (var a in t.GetAttributes()) Read(a, t, comp, NameOf(p), root, found);
         }
 
         foreach (var (name, comp) in compilations)
@@ -173,6 +234,6 @@ public static class FactExtractor
                 }
             }
         }
-        return new Facts(solutionPath, [.. facts], [.. refs], [.. types], [.. typeRefs], [.. creations], [.. diags]);
+        return new Facts(solutionPath, [.. facts], [.. refs], [.. types], [.. typeRefs], [.. creations], [.. diags], found.ToAnnotations());
     }
 }

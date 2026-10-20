@@ -3,7 +3,8 @@ namespace Core;
 /// <summary>One symbol use, deduped per (project, namespace, target assembly, target namespace, file).</summary>
 public sealed record Ref(string FromProject, string FromNs, string ToAssembly, string? ToProject, string ToNs, string File, int Line);
 
-public sealed record ProjectFact(string Name, string[] References, int Types, int AbstractTypes);
+/// <param name="Dir">Project directory relative to the solution directory.</param>
+public sealed record ProjectFact(string Name, string[] References, int Types, int AbstractTypes, string Dir = "");
 
 /// <summary>Structural facts about one source type; names are fully qualified without generic arguments.</summary>
 public sealed record TypeFact(
@@ -19,7 +20,8 @@ public sealed record TypeRef(string FromType, string ToType, string File, int Li
 public sealed record Creation(string FromType, string FromProject, string ToType, string ToProject, string File, int Line);
 
 public sealed record Facts(
-    string SolutionPath, ProjectFact[] Projects, Ref[] Refs, TypeFact[] Types, TypeRef[] TypeRefs, Creation[] Creations, string[] Diagnostics)
+    string SolutionPath, ProjectFact[] Projects, Ref[] Refs, TypeFact[] Types, TypeRef[] TypeRefs, Creation[] Creations, string[] Diagnostics,
+    Annotations Annotations)
 {
     public string Root => Path.GetDirectoryName(SolutionPath)!;
 

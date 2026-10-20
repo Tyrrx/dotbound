@@ -84,9 +84,10 @@ public static class Rules
         new("DDD006", "DDD: repositories", "A repository interface lives outside the Domain layer, or its implementation lives inside it."),
         new("DDD007", "DDD: ubiquitous language", "A Domain-layer type is named Manager/Helper/Processor/Utils/Data*."),
         new("DDD008", "DDD: context mapping", "A type references another bounded context without a declared relation, or bypasses the relation's ACL type."),
-        new("META001", "Metadata drift", "Metadata names a type or project that no longer exists."),
+        new("META001", "Metadata drift", "An attribute or architecture.json names a context, type or project that does not exist, or a type's context cannot be inferred."),
         new("META002", "Metadata drift", "A public Domain-layer type is not classified in any context (only checked once contexts exist)."),
         new("META003", "Metadata drift", "A solution project matches no layer."),
+        new("ARCH001", "Model hygiene", "An [AcceptViolation] matches no current violation: the violation was fixed, the rule is disabled, or the rule id is unknown."),
     ];
 
     public static List<Violation> Check(Facts f, ArchitectureConfig c, string[]? only = null) => Check(f, new Model(c, []), only);
@@ -100,9 +101,27 @@ public static class Rules
             .. DDD001(f, m, ix), .. DDD002(ix), .. DDD003(ix), .. DDD004(ix), .. DDD005(ix), .. DDD006(m.Config, ix),
             .. DDD007(m.Config, ix), .. DDD008(f, m, ix), .. Drift(f, m, ix),
         ];
-        bool Exempt(Violation v) => v.Project is { } p && Metadata.LayerOf(m.Config, p)?.DisabledRules?.Contains(v.RuleId) == true;
-        return [.. all.Where(v => !m.Config.DisabledRules.Contains(v.RuleId) && !Exempt(v) && (only is null || only.Contains(v.RuleId)))];
+        return [.. all.Where(v => Reported(m, v) && (only is null || only.Contains(v.RuleId)))];
     }
+
+    /// <summary>False for rules disabled globally or for the violation's layer.</summary>
+    static bool Reported(Model m, Violation v) =>
+        !m.Config.DisabledRules.Contains(v.RuleId)
+        && !(v.Project is { } p && Metadata.LayerOf(m.Config, p)?.DisabledRules?.Contains(v.RuleId) == true);
+
+    /// <summary>[AcceptViolation]s that hide nothing: no violation in <paramref name="raw"/> (rules run without accepts) has their rule and symbol.
+    /// With <paramref name="only"/>, just the accepts for those rules are candidates.</summary>
+    public static AcceptDecl[] StaleAccepts(Facts f, IEnumerable<Violation> raw, string[]? only = null)
+    {
+        var live = raw.Select(v => Metadata.AcceptKey(v.RuleId, v.Symbol)).ToHashSet();
+        return [.. f.Annotations.Accepted.Where(a => (only is null || only.Contains(a.RuleId)) && !live.Contains(Metadata.AcceptKey(a.RuleId, a.Symbol)))];
+    }
+
+    /// <summary>ARCH001 for every stale accept; <paramref name="raw"/> must be the result of <see cref="Check(Facts, Model, string[])"/> for all rules.</summary>
+    public static IEnumerable<Violation> ARCH001(Facts f, Model m, IReadOnlyCollection<Violation> raw) =>
+        StaleAccepts(f, raw).Select(a => new Violation("ARCH001", Severity.Warning, a.At.File, a.At.Line, a.Symbol,
+            $"[AcceptViolation(\"{a.RuleId}\")] on {a.Symbol} no longer matches a violation.",
+            "Remove the attribute; baseline_violations removes stale accepts as well.", a.At.Project)).Where(v => Reported(m, v));
 
     public static readonly string[] DriftRules = ["META001", "META002", "META003"];
 
@@ -307,10 +326,7 @@ public static class Rules
 
     static IEnumerable<Violation> META001(Facts f, Model m)
     {
-        foreach (var c in m.Contexts)
-        foreach (var s in Metadata.Unresolved(f, [c]).Select(x => x[(c.Name.Length + 2)..]))
-            yield return new("META001", Severity.Error, $"{Metadata.Dir}/contexts/{c.Name}.json", null, s,
-                $"Context {c.Name} names {s}, which no longer exists.", "Update or remove the entry in the context file.");
+        foreach (var p in m.Problems ?? []) yield return p;
         if (m.Config.CompositionRoot is { } root && f.Projects.All(p => p.Name != root))
             yield return new("META001", Severity.Error, $"{Metadata.Dir}/architecture.json", null, root,
                 $"compositionRoot {root} is not a project in the solution.", "Fix compositionRoot in architecture.json.");
@@ -323,7 +339,7 @@ public static class Rules
                                                      && t.Kind is not ("enum" or "delegate") && LayerName(m.Config, t.Project) == "Domain"
                                                      && !t.Bases.Contains("System.Exception") && !ix.Classified.ContainsKey(t.Fqn)))
             yield return At("META002", Severity.Error, t, $"Public domain type {t.Fqn} is not in the model.",
-                "Classify it with set_classification (see the classify prompt).");
+                "Classify it with set_classification, which adds the role attribute (see the classify prompt).");
     }
 
     static IEnumerable<Violation> META003(Facts f, ArchitectureConfig c)
@@ -374,11 +390,12 @@ public sealed record CheckResult(int Count, ViolationGroup[] Groups, Violation[]
 public static class Checker
 {
     /// <summary>Groups always; the individual violations only with details, since a large solution produces hundreds of KB.</summary>
-    public static CheckResult Run(Facts f, Model m, HashSet<string> baseline, string[]? only = null, bool includeBaselined = false, bool details = false)
+    /// <param name="accepted">AcceptKeys of the [AcceptViolation] attributes, see <see cref="Metadata.Accepted"/>.</param>
+    public static CheckResult Run(Facts f, Model m, HashSet<string> accepted, string[]? only = null, bool includeBaselined = false, bool details = false)
     {
         var all = Rules.Check(f, m);
-        var shown = all.Where(v => only is null || only.Contains(v.RuleId)).ToList();
-        var fresh = shown.Where(v => !baseline.Contains(Metadata.Fingerprint(v))).ToList();
+        var shown = all.Concat(Rules.ARCH001(f, m, all)).Where(v => only is null || only.Contains(v.RuleId)).ToList();
+        var fresh = shown.Where(v => !accepted.Contains(Metadata.AcceptKey(v.RuleId, v.Symbol))).ToList();
         var list = includeBaselined ? shown : fresh;
         var groups = list.GroupBy(v => (v.RuleId, v.Severity, v.File)).Select(g => new ViolationGroup(g.Key.RuleId, g.Key.Severity, g.Key.File, g.Count()))
             .OrderByDescending(g => g.Count).ThenBy(g => g.RuleId).ToArray();

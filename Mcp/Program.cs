@@ -1,3 +1,4 @@
+using Application;
 using Infrastructure;
 using Mcp;
 using Microsoft.Build.Locator;
@@ -20,11 +21,21 @@ var builder = Host.CreateApplicationBuilder(new HostApplicationBuilderSettings {
 builder.Logging.AddConsole(o => o.LogToStandardErrorThreshold = LogLevel.Trace);
 builder.Services
     .AddSingleton<SolutionSession>()
+    .AddSingleton(sp => Composition.UseCases(sp.GetRequiredService<SolutionSession>()))
     .AddMcpServer(o => o.ServerInstructions = ArchPrompts.Instructions)
     .WithStdioServerTransport()
     .WithRequestFilters(f => f.AddCallToolFilter(ArchTools.ReportErrors))
-    .WithToolsFromAssembly(serializerOptions: ModelStore.Json)
+    .WithToolsFromAssembly(serializerOptions: JsonModelStore.Json)
     .WithResourcesFromAssembly()
-    .WithPromptsFromAssembly(serializerOptions: ModelStore.Json);
+    .WithPromptsFromAssembly(serializerOptions: JsonModelStore.Json);
 await builder.Build().RunAsync();
 return 0;
+
+namespace Mcp
+{
+    /// <summary>Wires the use cases to their adapters; shared by the MCP server, the CLI and the tests.</summary>
+    public static class Composition
+    {
+        public static ArchitectureUseCases UseCases(IFactSource facts) => new(facts, new JsonModelStore(), new AnnotationWriter());
+    }
+}

@@ -2,15 +2,14 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Text.Json.Serialization.Metadata;
 using System.Text.RegularExpressions;
+using Application;
 using Core;
 
 namespace Infrastructure;
 
-/// <summary>Reads and writes the model under <c>.architecture/</c>.</summary>
-public static class ModelStore
+/// <summary>The solution-wide part of the model as JSON under <c>.architecture/</c>: architecture.json and decisions/.</summary>
+public sealed class JsonModelStore : IModelStore
 {
-    static readonly Regex Name = new("^[A-Za-z][A-Za-z0-9_-]{0,63}$");
-
     public static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web)
     {
         WriteIndented = true,
@@ -20,10 +19,8 @@ public static class ModelStore
         TypeInfoResolver = new DefaultJsonTypeInfoResolver(),
     };
 
-    public static string ConfigPath(string root) => Path.Combine(root, Metadata.Dir, "architecture.json");
-    static string ContextsDir(string root) => Path.Combine(root, Metadata.Dir, "contexts");
+    public string ConfigPath(string root) => Path.Combine(root, Metadata.Dir, "architecture.json");
     static string DecisionsDir(string root) => Path.Combine(root, Metadata.Dir, "decisions");
-    static string BaselinePath(string root) => Path.Combine(root, Metadata.Dir, "baseline.json");
 
     static void Write(string path, object value)
     {
@@ -33,20 +30,14 @@ public static class ModelStore
 
     static T? Read<T>(string path) => File.Exists(path) ? JsonSerializer.Deserialize<T>(File.ReadAllText(path), Json) : default;
 
-    public static ArchitectureConfig? Load(string root) => Read<ArchitectureConfig>(ConfigPath(root));
+    public ArchitectureConfig? LoadConfig(string root) => Read<ArchitectureConfig>(ConfigPath(root));
 
-    public static BoundedContext[] LoadContexts(string root) =>
-        !Directory.Exists(ContextsDir(root)) ? [] :
-            [.. Directory.EnumerateFiles(ContextsDir(root), "*.json").Order().Select(f => Read<BoundedContext>(f)!)];
-
-    public static Model? LoadModel(string root) => Load(root) is { } c ? new Model(c, LoadContexts(root)) : null;
-
-    public static Adr[] LoadDecisions(string root) =>
+    public Adr[] LoadDecisions(string root) =>
         !Directory.Exists(DecisionsDir(root)) ? [] :
             [.. Directory.EnumerateFiles(DecisionsDir(root), "*.json").Order().Select(f => Read<Adr>(f)!)];
 
     /// <summary>Scaffolds architecture.json; returns null (and writes nothing) if it already exists.</summary>
-    public static ArchitectureConfig? Init(string root, string solutionFile, IEnumerable<string> projectNames)
+    public ArchitectureConfig? Init(string root, string solutionFile, IEnumerable<string> projectNames)
     {
         if (File.Exists(ConfigPath(root))) return null;
         var layers = new Layer[]
@@ -69,7 +60,7 @@ public static class ModelStore
         return cfg;
     }
 
-    public static void SaveConfig(string root, ArchitectureConfig cfg)
+    public void SaveConfig(string root, ArchitectureConfig cfg)
     {
         if (cfg.SchemaVersion != 1) throw new ArgumentException("schemaVersion must be 1.");
         if (cfg.Layers.Length == 0 || cfg.Layers.Select(l => l.Name).Distinct().Count() != cfg.Layers.Length)
@@ -82,13 +73,7 @@ public static class ModelStore
         Write(ConfigPath(root), cfg);
     }
 
-    public static void SaveContext(string root, BoundedContext ctx)
-    {
-        if (!Name.IsMatch(ctx.Name)) throw new ArgumentException($"Invalid context name '{ctx.Name}' (letters, digits, '_' and '-', max 64).");
-        Write(Path.Combine(ContextsDir(root), ctx.Name + ".json"), ctx);
-    }
-
-    public static Adr SaveDecision(string root, string title, string status, string context, string decision, string consequences, string[] alternatives)
+    public Adr SaveDecision(string root, string title, string status, string context, string decision, string consequences, string[] alternatives)
     {
         var next = LoadDecisions(root).Select(a => a.Id).DefaultIfEmpty(0).Max() + 1;
         var adr = new Adr(next, DateTime.UtcNow.ToString("yyyy-MM-dd"), title, status, context, decision, consequences, alternatives);
@@ -96,9 +81,4 @@ public static class ModelStore
         Write(Path.Combine(DecisionsDir(root), $"{next:D4}-{(slug.Length > 50 ? slug[..50] : slug)}.json"), adr);
         return adr;
     }
-
-    public static HashSet<string> LoadBaseline(string root) => [.. Read<Baseline>(BaselinePath(root))?.Fingerprints ?? []];
-
-    public static void SaveBaseline(string root, IEnumerable<string> fingerprints) =>
-        Write(BaselinePath(root), new Baseline(1, [.. fingerprints.Distinct().Order()]));
 }

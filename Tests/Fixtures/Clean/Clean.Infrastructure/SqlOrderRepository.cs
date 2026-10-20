@@ -1,7 +1,9 @@
+using Architecture;
 using Clean.Domain.Ordering;
 
 namespace Clean.Infrastructure;
 
+[Adapter("Ordering")]
 public class SqlOrderRepository : IOrderRepository
 {
     readonly Dictionary<Guid, Order> _rows = [];

@@ -1,17 +1,16 @@
+using Application;
 using Core;
-using Infrastructure;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.MSBuild;
 using Microsoft.CodeAnalysis.Text;
-using ModelContextProtocol;
 
-namespace Mcp;
+namespace Infrastructure;
 
 /// <summary>
 /// Keeps one solution open between tool calls and re-reads it from disk whenever files changed,
 /// so every tool answers about the current code.
 /// </summary>
-public sealed class SolutionSession : IDisposable
+public sealed class SolutionSession : IFactSource, IDisposable
 {
     readonly SemaphoreSlim _lock = new(1, 1);
     MSBuildWorkspace? _ws;
@@ -20,15 +19,12 @@ public sealed class SolutionSession : IDisposable
     Dictionary<string, (DateTime, long)> _stamps = [];
 
     public Facts? Facts { get; private set; }
-    /// <summary>Facts before the most recent change; used to recognise renamed types.</summary>
-    public Facts? Previous { get; private set; }
 
     public async Task<Facts> OpenAsync(string path, CancellationToken ct)
     {
         await _lock.WaitAsync(ct);
         try
         {
-            Previous = null;
             await ReopenAsync(Path.GetFullPath(path), ct);
             return Facts!;
         }
@@ -38,14 +34,13 @@ public sealed class SolutionSession : IDisposable
     /// <summary>Returns facts for the code as it is on disk now: cached if nothing changed, patched for edits, reloaded for structural changes.</summary>
     public async Task<Facts> CurrentAsync(CancellationToken ct)
     {
-        if (_sln is null) throw new McpException("No solution loaded. Call load_solution first.");
+        if (_sln is null) throw new UseCaseException("No solution loaded. Call load_solution first.");
         await _lock.WaitAsync(ct);
         try
         {
             var now = Stamp(_sln);
             var changed = now.Keys.Union(_stamps.Keys).Where(k => now.GetValueOrDefault(k) != _stamps.GetValueOrDefault(k)).ToList();
             if (changed.Count == 0) return Facts!;
-            Previous = Facts;
             // added/removed files and project or build files change what MSBuild compiles: reopen
             if (changed.Any(p => !p.EndsWith(".cs") || !now.ContainsKey(p) || !_stamps.ContainsKey(p)))
                 await ReopenAsync(_sln.FilePath!, ct);
@@ -60,21 +55,6 @@ public sealed class SolutionSession : IDisposable
             return Facts!;
         }
         finally { _lock.Release(); }
-    }
-
-    public Model? LoadModel(Facts f) => ModelStore.LoadModel(f.Root);
-
-    public Model RequireModel(Facts f) =>
-        LoadModel(f) ?? throw new McpException("No architecture model yet; call init_metadata first.");
-
-    /// <summary>The gate: current facts and model, or an error telling the agent to repair the model first.</summary>
-    public async Task<(Facts, Model)> InSyncAsync(CancellationToken ct)
-    {
-        var f = await CurrentAsync(ct);
-        var m = RequireModel(f);
-        var result = Validate.Run(f, m, Previous);
-        if (!result.InSync) throw new McpException(result.Instructions);
-        return (f, m);
     }
 
     async Task ReopenAsync(string path, CancellationToken ct)

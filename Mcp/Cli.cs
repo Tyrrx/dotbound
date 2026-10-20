@@ -1,4 +1,5 @@
 using System.ComponentModel;
+using Application;
 using Core;
 using Infrastructure;
 using Spectre.Console;
@@ -40,20 +41,21 @@ public static class Cli
         return app;
     }
 
-    /// <summary>Loads facts and model; returns an exit code (after printing why) when the model is missing or out of sync.</summary>
-    public static async Task<(Facts Facts, Model? Model, int? Exit)> LoadAsync(string solution, CancellationToken ct)
+    /// <summary>Opens the solution; returns an exit code (after printing why) when the model is missing or out of sync.</summary>
+    public static async Task<(ArchitectureUseCases UseCases, int? Exit)> OpenAsync(SolutionSession session, string solution, CancellationToken ct)
     {
-        var facts = await FactExtractor.LoadAsync(solution, ct);
-        foreach (var d in facts.Diagnostics) Console.Error.WriteLine($"load: {d}");
-        if (ModelStore.LoadModel(facts.Root) is not { } model)
+        var uc = Composition.UseCases(session);
+        var loaded = await uc.LoadSolution(solution, ct);
+        foreach (var d in loaded.LoadDiagnostics) Console.Error.WriteLine($"load: {d}");
+        if (await uc.CurrentModel(ct) is null)
         {
             AnsiConsole.MarkupLineInterpolated($"[red]No {Metadata.Dir}/architecture.json next to the solution; run init_metadata first.[/]");
-            return (facts, null, 2);
+            return (uc, 2);
         }
-        var v = Validate.Run(facts, model, null, forCli: true);
-        if (v.InSync) return (facts, model, null);
+        var v = await uc.ValidateModel(ct, forCli: true);
+        if (v.InSync) return (uc, null);
         Console.WriteLine(v.Instructions);
-        return (facts, model, OutOfSync);
+        return (uc, OutOfSync);
     }
 }
 
@@ -62,7 +64,8 @@ public sealed class ValidateCommand : AsyncCommand<SolutionSettings>
 {
     public override async Task<int> ExecuteAsync(CommandContext context, SolutionSettings s, CancellationToken ct)
     {
-        var (_, _, exit) = await Cli.LoadAsync(s.Solution, ct);
+        using var session = new SolutionSession();
+        var (_, exit) = await Cli.OpenAsync(session, s.Solution, ct);
         if (exit is null) Console.WriteLine("Model in sync with the code.");
         return exit ?? 0;
     }
@@ -73,9 +76,10 @@ public sealed class CheckCommand : AsyncCommand<CheckSettings>
 {
     public override async Task<int> ExecuteAsync(CommandContext context, CheckSettings s, CancellationToken ct)
     {
-        var (facts, model, exit) = await Cli.LoadAsync(s.Solution, ct);
+        using var session = new SolutionSession();
+        var (uc, exit) = await Cli.OpenAsync(session, s.Solution, ct);
         if (exit is { } code) return code;
-        var result = Checker.Run(facts, model!, ModelStore.LoadBaseline(facts.Root), includeBaselined: s.IncludeBaselined, details: true);
+        var result = await uc.CheckArchitecture(null, s.IncludeBaselined, details: true, ct);
         if (result.Count > 0)
         {
             var table = new Table().AddColumns("Rule", "Severity", "Location", "Message");

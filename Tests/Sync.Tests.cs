@@ -10,11 +10,7 @@ public class SyncTests
 {
     static CancellationToken Ct => TestContext.Current.CancellationToken;
 
-    static void Edit(string root, string file, Func<string, string> change)
-    {
-        var path = Path.Combine(root, file);
-        File.WriteAllText(path, change(File.ReadAllText(path)));
-    }
+    static void Edit(string root, string file, Func<string, string> change) => ToolTests.Edit(root, file, change);
 
     [Fact]
     public async Task Code_edits_are_seen_without_reloading()
@@ -28,38 +24,41 @@ public class SyncTests
     }
 
     [Fact]
-    public async Task Moved_type_blocks_until_renamed_in_the_model()
+    public async Task Renamed_type_stays_in_sync()
     {
+        // typeof follows the rename, so the model needs no repair
         var (t, root) = await ToolTests.Open("Clean");
-        Edit(root, "Clean.Domain/Ordering.cs", s => s.Replace("public record Money(decimal Amount, string Currency);", ""));
-        File.WriteAllText(Path.Combine(root, "Clean.Domain/Ordering.cs"),
-            File.ReadAllText(Path.Combine(root, "Clean.Domain/Ordering.cs")).Replace("namespace Clean.Domain.Ordering;", "using Clean.Domain.Pricing;\nnamespace Clean.Domain.Ordering;"));
-        File.WriteAllText(Path.Combine(root, "Clean.Domain/Pricing.cs"), "namespace Clean.Domain.Pricing;\npublic record Money(decimal Amount, string Currency);\n");
-
-        var e = await Assert.ThrowsAsync<McpException>(() => t.CheckArchitecture(ct: Ct));
-        Assert.StartsWith("MODEL OUT OF SYNC", e.Message);
-        Assert.Contains("Clean.Domain.Pricing.Money", e.Message);
-        Assert.Contains("call rename_symbols", e.Message);
-        Assert.Contains("do not edit the model files by hand", e.Message);
-
-        var fix = Assert.Single((await t.ValidateModel(Ct)).Fixes);
-        Assert.Equal(("rename_symbols", 0.9), (fix.Tool, fix.Candidates[0].Confidence));
-        Assert.Contains("Model in sync", await t.RenameSymbols([new("Clean.Domain.Ordering.Money", "Clean.Domain.Pricing.Money")], Ct));
+        Edit(root, "Clean.Domain/Ordering.cs", s => s.Replace("OrderPlaced", "OrderSubmitted"));
+        Assert.True((await t.ValidateModel(Ct)).InSync);
+        var ordering = (BoundedContext)await t.GetMetadata("Ordering", Ct);
+        Assert.Equal(["Clean.Domain.Ordering.OrderSubmitted"], Assert.Single(ordering.Aggregates).Events);
         Assert.Empty((await t.CheckArchitecture(details: true, ct: Ct)).Violations);
     }
 
     [Fact]
-    public async Task Renamed_type_is_recognised_by_its_shape()
+    public async Task Unknown_context_name_blocks_until_the_attribute_is_fixed()
     {
         var (t, root) = await ToolTests.Open("Clean");
-        await t.ValidateModel(Ct);
-        Edit(root, "Clean.Domain/Ordering.cs", s => s.Replace("OrderPlaced", "OrderSubmitted"));
-        var v = await t.ValidateModel(Ct);
-        Assert.False(v.InSync);
-        var fix = v.Fixes.Single(x => x.Symbol == "Clean.Domain.Ordering.OrderPlaced");
-        Assert.Contains(fix.Candidates, c => c.Symbol == "Clean.Domain.Ordering.OrderSubmitted");
-        await t.RenameSymbols([new("Clean.Domain.Ordering.OrderPlaced", "Clean.Domain.Ordering.OrderSubmitted")], Ct);
-        Assert.True((await t.ValidateModel(Ct)).InSync);
+        Edit(root, "Clean.Application/PlaceOrder.cs", s => s.Replace("[UseCase(\"Ordering\")]", "[UseCase(\"Shipping\")]"));
+
+        var e = await Assert.ThrowsAsync<McpException>(() => t.CheckArchitecture(ct: Ct));
+        Assert.StartsWith("MODEL OUT OF SYNC", e.Message);
+        Assert.Contains("edit the attribute at Clean.Application/PlaceOrder.cs:", e.Message);
+
+        var fix = Assert.Single((await t.ValidateModel(Ct)).Fixes);
+        Assert.Equal(("META001", Validate.EditCode), (fix.RuleId, fix.Tool));
+        Edit(root, "Clean.Application/PlaceOrder.cs", s => s.Replace("[UseCase(\"Shipping\")]", "[UseCase(\"Ordering\")]"));
+        Assert.Empty((await t.CheckArchitecture(details: true, ct: Ct)).Violations);
+    }
+
+    [Fact]
+    public async Task Type_without_inferable_context_is_drift()
+    {
+        var (t, root) = await ToolTests.Open("Clean");
+        Edit(root, "Clean.Application/PlaceOrder.cs", s => s.Replace("[UseCase(\"Ordering\")]", "[UseCase]"));
+        var fix = Assert.Single((await t.ValidateModel(Ct)).Fixes);
+        Assert.Equal(("META001", "Clean.Application.PlaceOrderHandler"), (fix.RuleId, fix.Symbol));
+        Assert.Contains("Cannot tell which bounded context", fix.Problem);
     }
 
     [Fact]
@@ -74,6 +73,8 @@ public class SyncTests
         // repair tools keep working while out of sync
         Assert.NotEmpty((await t.DescribeTypes("Clean.Domain", ct: Ct)).Items);
         Assert.Contains("Model in sync", await t.SetClassification([new("Clean.Domain.Ordering.Discount", "Ordering", ElementKind.ValueObject)], Ct));
+        Assert.Equal("using Architecture;\nnamespace Clean.Domain.Ordering;\n[ValueObject]\npublic record Discount(decimal Percent);\n",
+            File.ReadAllText(Path.Combine(root, "Clean.Domain/Discount.cs")));
         await t.GetDependencyGraph(ct: Ct);
     }
 
@@ -88,19 +89,9 @@ public class SyncTests
 
         var fix = Assert.Single((await t.ValidateModel(Ct)).Fixes);
         Assert.Equal(("META003", "set_config"), (fix.RuleId, fix.Tool));
-        var cfg = ModelStore.Load(root)!;
+        var cfg = new JsonModelStore().LoadConfig(root)!;
         var status = await t.SetConfig(cfg with { Layers = [.. cfg.Layers, new Layer("Reporting", 2, ["*.Reporting"])] }, Ct);
         Assert.Contains("Model in sync", status);
         await t.CheckArchitecture(ct: Ct);
-    }
-
-    [Fact]
-    public async Task Rename_symbols_validates_both_sides()
-    {
-        var (t, root) = await ToolTests.Open("Clean");
-        var before = File.ReadAllText(Path.Combine(root, Metadata.Dir, "contexts", "Ordering.json"));
-        await Assert.ThrowsAsync<McpException>(() => t.RenameSymbols([new("Clean.Domain.Ordering.Money", "Clean.Nowhere.Money")], Ct));
-        await Assert.ThrowsAsync<McpException>(() => t.RenameSymbols([new("Not.In.Model", "Clean.Domain.Ordering.Money")], Ct));
-        Assert.Equal(before, File.ReadAllText(Path.Combine(root, Metadata.Dir, "contexts", "Ordering.json")));
     }
 }

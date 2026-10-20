@@ -11,8 +11,15 @@
       ]
     },
     {
-      "name": "Infrastructure",
+      "name": "Application",
       "ring": 1,
+      "projects": [
+        "Application"
+      ]
+    },
+    {
+      "name": "Infrastructure",
+      "ring": 2,
       "projects": [
         "Infrastructure"
       ]
@@ -37,6 +44,13 @@
   ],
   "forbiddenNamespaces": {
     "Domain": [
+      "Microsoft.CodeAnalysis*",
+      "Microsoft.Build*",
+      "ModelContextProtocol*",
+      "Microsoft.Extensions*",
+      "Spectre*"
+    ],
+    "Application": [
       "Microsoft.CodeAnalysis*",
       "Microsoft.Build*",
       "ModelContextProtocol*",

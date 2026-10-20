@@ -11,7 +11,8 @@ public sealed record ArchitectureConfig(
     string? CompositionRoot,
     Layer[] Layers,
     Dictionary<string, string[]> ForbiddenNamespaces,
-    string[] DisabledRules);
+    string[] DisabledRules,
+    Dictionary<string, Relation[]>? ContextMap = null);
 
 public enum ElementKind { AggregateRoot, Entity, ValueObject, DomainEvent, DomainService, Repository, UseCase, Port, Adapter, Dto }
 public enum Subdomain { Core, Supporting, Generic }
@@ -27,7 +28,6 @@ public sealed record BoundedContext(
     Aggregate[] Aggregates, Element[] Elements, GlossaryTerm[] Glossary, Relation[] Relations);
 
 public sealed record Adr(int Id, string Date, string Title, string Status, string Context, string Decision, string Consequences, string[] Alternatives);
-public sealed record Baseline(int SchemaVersion, string[] Fingerprints);
 /// <summary>Upsert input: scalars given replace, arrays are merged by key, Remove deletes entries by key.</summary>
 public sealed record ContextPatch(string Name, Subdomain? Subdomain = null, string? Vision = null, string[]? Namespaces = null,
     Aggregate[]? Aggregates = null, Element[]? Elements = null, GlossaryTerm[]? Glossary = null, Relation[]? Relations = null,
@@ -35,14 +35,20 @@ public sealed record ContextPatch(string Name, Subdomain? Subdomain = null, stri
 
 public sealed record ClassificationEntry(string Symbol, string Context, ElementKind Kind);
 
-/// <summary>Everything committed under .architecture/ that the rules need.</summary>
-public sealed record Model(ArchitectureConfig Config, BoundedContext[] Contexts);
+/// <summary>The architecture model the rules need: architecture.json plus the contexts materialized from the attributes.</summary>
+/// <param name="Problems">META001 drift found while materializing (unresolved names and typeof arguments).</param>
+public sealed record Model(ArchitectureConfig Config, BoundedContext[] Contexts, Violation[]? Problems = null);
 
 public static class Metadata
 {
     public const string Dir = ".architecture";
 
     public static string Fingerprint(Violation v) => $"{v.RuleId}|{v.File}|{v.Symbol}|{v.Message}";
+
+    /// <summary>What [AcceptViolation] matches: every violation of the rule on the symbol.</summary>
+    public static string AcceptKey(string ruleId, string symbol) => $"{ruleId}|{symbol}";
+
+    public static HashSet<string> Accepted(Facts f) => [.. f.Annotations.Accepted.Select(a => AcceptKey(a.RuleId, a.Symbol))];
 
     public static bool Glob(string pattern, string text) =>
         Regex.IsMatch(text, "^" + Regex.Escape(pattern).Replace("\\*", ".*") + "$");
@@ -83,31 +89,14 @@ public static class Metadata
             var owner = result.SelectMany(c => c.Aggregates).FirstOrDefault(a =>
                 a.Root == e.Symbol || a.Repository == e.Symbol || a.Members.Contains(e.Symbol) || a.Events.Contains(e.Symbol));
             if (owner is not null)
-                throw new ArgumentException($"{e.Symbol} is declared by aggregate {owner.Root}; change it with upsert_context instead.");
+                throw new ArgumentException($"{e.Symbol} is declared by aggregate {owner.Root}; edit the [AggregateRoot] attribute on {owner.Root} instead.");
             if (!result.Any(c => c.Name == e.Context))
-                throw new ArgumentException($"Unknown context '{e.Context}'. Create it with upsert_context first.");
+                throw new ArgumentException($"Unknown context '{e.Context}'. Declare it first: [assembly: BoundedContext(\"{e.Context}\", Subdomain.Core)].");
             result = [.. result.Select(c => c.Name == e.Context
                 ? c with { Elements = [.. c.Elements.Where(x => x.Symbol != e.Symbol), new Element(e.Symbol, e.Kind)] }
                 : c with { Elements = [.. c.Elements.Where(x => x.Symbol != e.Symbol)] })];
         }
         return result;
-    }
-
-    /// <summary>Rewrites type names everywhere in the contexts: the metadata half of a code move or rename.</summary>
-    public static BoundedContext[] RenameSymbols(BoundedContext[] contexts, IReadOnlyDictionary<string, string> map)
-    {
-        string R(string s) => map.GetValueOrDefault(s, s);
-        string[] All(string[] xs) => [.. xs.Select(R)];
-        return [.. contexts.Select(c => c with
-        {
-            Aggregates = [.. c.Aggregates.Select(a => a with
-            {
-                Root = R(a.Root), Members = All(a.Members), Events = All(a.Events), Repository = a.Repository is null ? null : R(a.Repository),
-            })],
-            Elements = [.. c.Elements.Select(e => e with { Symbol = R(e.Symbol) })],
-            Glossary = [.. c.Glossary.Select(g => g with { Symbols = All(g.Symbols) })],
-            Relations = [.. c.Relations.Select(r => r with { Via = r.Via is null ? null : R(r.Via) })],
-        })];
     }
 
     /// <summary>All type names a context refers to; each must resolve to a source type.</summary>
@@ -122,5 +111,79 @@ public static class Metadata
     {
         var known = f.Types.Select(t => t.Fqn).ToHashSet();
         return [.. contexts.SelectMany(c => Symbols(c).Where(s => !known.Contains(s)).Select(s => $"{c.Name}: {s}")).Distinct()];
+    }
+
+    /// <summary>The context a type joins without naming one: a context whose namespaces match, else the only context its project declares.</summary>
+    public static string? InferContext(Facts f, string project, string? ns)
+    {
+        var decls = f.Annotations.Contexts;
+        if (ns is not null && decls.FirstOrDefault(c => c.Namespaces.Any(g => Glob(g, ns))) is { } byNs) return byNs.Name;
+        return decls.Where(c => c.At.Project == project).Select(c => c.Name).Distinct().ToArray() is [var only] ? only : null;
+    }
+
+    /// <summary>Builds the model from architecture.json and the attributes in the code. Whatever does not resolve
+    /// (unknown context names, typeof of non-solution types, unplaceable types) becomes META001 in <see cref="Model.Problems"/>.</summary>
+    public static Model Materialize(Facts f, ArchitectureConfig config)
+    {
+        var a = f.Annotations;
+        var problems = new List<Violation>();
+        void Bad(Site at, string symbol, string msg, string fix) => problems.Add(new("META001", Severity.Error, at.File, at.Line, symbol, msg, fix, at.Project));
+        void BadJson(string symbol, string msg) => problems.Add(new("META001", Severity.Error, $"{Dir}/architecture.json", null, symbol, msg, "Fix contextMap with set_config."));
+
+        foreach (var e in a.Errors) Bad(e.At, e.Symbol, e.Message, "Point the attribute at an existing source type or remove the argument.");
+        var known = f.Types.Select(t => t.Fqn).ToHashSet();
+        var types = f.Types.DistinctBy(t => t.Fqn).ToDictionary(t => t.Fqn);
+        var declared = new Dictionary<string, ContextDecl>();
+        foreach (var d in a.Contexts)
+            if (!declared.TryAdd(d.Name, d))
+                Bad(d.At, d.Name, $"Context {d.Name} is declared twice (first at {declared[d.Name].At.File}:{declared[d.Name].At.Line}).",
+                    "Keep a single [assembly: BoundedContext] per context.");
+
+        string? Place(string? named, string? type, Site at, string what)
+        {
+            if (named is not null)
+            {
+                if (declared.ContainsKey(named)) return named;
+                Bad(at, type ?? what, $"{what} names context {named}, which is not declared.",
+                    $"Declare it with [assembly: BoundedContext(\"{named}\", Subdomain.Core)] or fix the name.");
+                return null;
+            }
+            if (InferContext(f, at.Project, type is null ? null : types.GetValueOrDefault(type)?.Namespace) is { } inferred) return inferred;
+            Bad(at, type ?? what, $"Cannot tell which bounded context {what} belongs to.",
+                "Name the context in the attribute, e.g. [ValueObject(\"Ordering\")], or add the namespace to the context's Namespaces.");
+            return null;
+        }
+
+        void Resolve(Site at, string owner, IEnumerable<string?> symbols)
+        {
+            foreach (var s in symbols.OfType<string>().Where(s => !known.Contains(s)))
+                Bad(at, s, $"{owner} refers to {s}, which is not a type in the solution.", "Point the typeof at a source type or remove it.");
+        }
+
+        var aggregates = declared.Keys.ToDictionary(k => k, _ => new List<Aggregate>());
+        var elements = declared.Keys.ToDictionary(k => k, _ => new List<Element>());
+        var glossary = declared.Keys.ToDictionary(k => k, _ => new List<GlossaryTerm>());
+        foreach (var r in a.Roles)
+        {
+            Resolve(r.At, r.Type, [.. r.Members, .. r.Events, r.Repository]);
+            if (Place(r.Context, r.Type, r.At, r.Type) is not { } ctx) continue;
+            if (r.Kind == ElementKind.AggregateRoot) aggregates[ctx].Add(new(r.Type, r.Members, r.Invariants, r.Events, r.Repository));
+            else elements[ctx].Add(new(r.Type, r.Kind));
+        }
+        foreach (var t in a.Terms)
+        {
+            Resolve(t.At, $"Glossary term {t.Term}", t.Symbols);
+            if (Place(t.Context, t.Type, t.At, $"glossary term {t.Term}") is { } ctx) glossary[ctx].Add(new(t.Term, t.Meaning, t.Symbols));
+        }
+
+        var map = config.ContextMap ?? [];
+        foreach (var name in map.Keys.Concat(map.Values.SelectMany(r => r).Select(r => r.To)).Where(n => !declared.ContainsKey(n)).Distinct())
+            BadJson(name, $"contextMap names context {name}, which is not declared.");
+        foreach (var via in map.Values.SelectMany(r => r).Select(r => r.Via).OfType<string>().Where(v => !known.Contains(v)).Distinct())
+            BadJson(via, $"contextMap names {via} as the relation's translation type, which is not a type in the solution.");
+
+        var contexts = declared.Values.OrderBy(d => d.Name, StringComparer.Ordinal).Select(d => new BoundedContext(d.Name, d.Subdomain, d.Vision, d.Namespaces,
+            [.. aggregates[d.Name]], [.. elements[d.Name]], [.. glossary[d.Name]], map.GetValueOrDefault(d.Name) ?? [])).ToArray();
+        return new(config, contexts, [.. problems]);
     }
 }
