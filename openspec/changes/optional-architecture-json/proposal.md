@@ -30,5 +30,5 @@ Layers and composition roots already moved into `[assembly: Layer]` / `[assembly
 - `Infrastructure`: `FactExtractor` reads the new attribute arguments; `AnnotationWriter.DeclareLayers` writes forbidden namespaces; `JsonModelStore` loads an optional file, `Init` goes away.
 - `Application`: `IModelStore` loses `Init`/`ConfigPath` for scaffolding; `LoadModel`, `LoadSolution`, `InitMetadata`, `SetConfig`, `SimulateChange` follow the new existence rule.
 - `Mcp`: tool descriptions (`init_metadata`, `get_metadata`, `set_config`, `validate_model`), `arch://schema`, CLI exit code 2 message.
-- Docs: README, SPEC §3, the header comment in `Attributes.cs`.
+- Docs: README and the header comment in `Attributes.cs`.
 - Tests and fixtures (`Clean`, `Dd`, `Shop`), plus this repo's `.architecture/architecture.json`.

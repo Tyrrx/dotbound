@@ -1,6 +1,6 @@
 # dotnet-architecture-mcp
 
-An MCP server that lets agents analyze, classify and evolve the architecture of a C# solution using Clean Architecture and DDD rules. Roslyn extracts the facts, the agent makes the judgments, and the judgments are stored as JSON in `.architecture/` next to the solution so they can be committed and reviewed.
+An MCP server that lets agents analyze, classify and evolve the architecture of a C# solution using Clean Architecture and DDD rules. Roslyn extracts the facts, the agent makes the judgments, and the judgments are stored as attributes in the code (plus decision records in `.architecture/`) so they can be committed and reviewed.
 
 ## Run
 
@@ -17,16 +17,16 @@ nix run <repo> -- check <solution>                    # or: nix build → ./resu
 claude mcp add dotnet-arch -- nix run <repo>
 nix build .#default.fetch-deps && ./result deps.json  # regenerate deps.json after changing NuGet packages
 ```
-Exit codes: 0 clean, 1 a non-baselined violation reaches `--fail-on` (default `error`), 2 no `.architecture/architecture.json`, 3 model out of sync.
+Exit codes: 0 clean, 1 a non-baselined violation reaches `--fail-on` (default `error`), 2 no model (no project declares `[assembly: Layer]`), 3 model out of sync.
 
 ## Model consistency
 The model must always describe the code. Every tool re-reads changed files (edits are patched in, added/removed files and project changes reload the solution). Because the attributes reference types with `typeof`, a rename or move in the IDE updates the model with the code. Drift is:
 
-- `ModelUnknownReference`: an attribute or `architecture.json` names a context, type or project that does not exist (e.g. `typeof` of a deleted type, an undeclared context name), or a type's context cannot be inferred
+- `ModelUnknownReference`: an attribute names a context, type or project that does not exist (e.g. `typeof` of a deleted type, an undeclared context name), or a type's context cannot be inferred
 - `ModelUnclassifiedType`: a public Domain-layer type has no role attribute (once contexts exist)
 - `ModelUnlayeredProject`: a project matches no layer
 
-While there is drift, `check_architecture`, `get_dependency_graph`, `simulate_change`, `record_decision` and `baseline_violations` refuse with `MODEL OUT OF SYNC` and list, per item, how to repair it: the attribute to edit (`file:line`), `set_classification` or `set_config`. `validate_model` gives the full list with classification suggestions. Agents never edit `.architecture/` by hand.
+While there is drift, `check_architecture`, `get_dependency_graph`, `simulate_change`, `record_decision` and `baseline_violations` refuse with `MODEL OUT OF SYNC` and list, per item, how to repair it: the attribute to edit (`file:line`) or `set_classification`. `validate_model` gives the full list with classification suggestions. Agents never edit `.architecture/` by hand.
 
 To validate even when the agent does not call the server, add a Claude Code Stop hook (`.claude/settings.json`). Claude Code blocks only on exit code 2 and feeds stderr back to the agent, hence the mapping. Call the built DLL rather than `dotnet run`, which re-checks the build on every call:
 ```json
@@ -46,18 +46,22 @@ public class Order { ... }
 [ValueObject] public record Money(decimal Amount, string Currency);   // context inferred from the namespace
 [UseCase("Ordering")] public class PlaceOrderHandler { ... }          // outside the context's namespaces: name it
 [AcceptViolation(Rule.AnemicEntity, Justification = "...")] public class Legacy { ... }   // accepted debt, replaces a baseline file
+
+[assembly: Layer("Domain", 0, ForbiddenNamespaces = new[] { "Microsoft.EntityFrameworkCore*" })]   // ring 0 = innermost; same on every project of the layer
+[assembly: CompositionRoot]
+[assembly: ContextRelation("Ordering", "Billing", ContextPattern.AntiCorruptionLayer, Via = typeof(BillingTranslator))]
 ```
 A role's context is, in order: the one it names, the context whose `Namespaces` match the type's namespace, or the only context declared in the same project. `[AcceptViolation]` on the assembly (with `Target` for a namespace or `A -> B` edge) covers project-level violations; `baseline_violations` writes them to `ArchitectureAnnotations.cs`.
 
-Solution-wide settings stay in JSON next to the solution:
+Only what has no place in the code is JSON next to the solution, and both are optional:
 ```
 .architecture/
-  architecture.json      layers (ring 0 = innermost), composition root, forbidden namespaces per layer, disabled rules, contextMap (relations between contexts)
+  architecture.json      { "disabledRules": [...] }: rules turned off for the whole solution (set_config)
   decisions/NNNN-*.json  architecture decision records
 ```
 Schemas: resource `arch://schema`. Rule catalogue: resource `arch://rules`.
 
-This repo models itself the same way: `Core` (rules and model, no packages) ← `Application` (use cases and ports) ← `Infrastructure` (Roslyn reader and writer, JSON store) and `Mcp` (MCP and CLI adapters, composition root). See `.architecture/` and check it with `dotnet run --project Mcp -- check dotnet-architecture-mcp.slnx`.
+This repo models itself the same way: `Core` (rules and model, no packages) ← `Application` (use cases and ports) ← `Infrastructure` (Roslyn reader and writer, JSON store) and `Mcp` (MCP and CLI adapters, composition root). See the `ArchitectureAnnotations.cs` files and check it with `dotnet run --project Mcp -- check dotnet-architecture-mcp.slnx`.
 
 ## Tools
 | Tool | Purpose |
@@ -67,7 +71,7 @@ This repo models itself the same way: `Core` (rules and model, no packages) ← 
 | `get_dependency_graph` | Project or namespace graph with Ca/Ce/instability/abstractness/distance and cycles |
 | `describe_types` | Per-type facts, paged |
 | `suggest_classification` | Heuristic role guesses with confidence; writes nothing |
-| `init_metadata`, `get_metadata`, `set_config` | Create, read and change `architecture.json` (incl. `contextMap`); `layers[].disabledRules` exempts one layer from a rule (the scaffolded `Tests` layer skips `NewOutsideCompositionRoot`). `get_metadata` shows contexts as materialized from the attributes |
+| `init_metadata`, `get_metadata`, `set_config` | Write the default `[assembly: Layer]` attributes, read the model as materialized from the attributes, and change the globally disabled rules (`architecture.json`). `DisabledRules` on a layer exempts that layer from a rule (the scaffolded `Tests` layer skips `NewOutsideCompositionRoot`) |
 | `set_classification` | Bulk-write role attributes (`[ValueObject]`, `[UseCase("Ordering")]`, ...) onto type declarations; contexts and aggregates are edited in the code |
 | `check_architecture` | Run the rules; returns violation counts per rule and file plus heuristic 0-10 scores (`details: true` with `ruleIds` lists the violations) |
 | `simulate_change` | What-if on metadata only: violations introduced and resolved |

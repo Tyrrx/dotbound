@@ -98,7 +98,8 @@ public static class FactExtractor
         public readonly List<AnnotationError> Errors = [];
         public readonly List<LayerDecl> Layers = [];
         public readonly List<Site> CompositionRoots = [];
-        public Annotations ToAnnotations() => new([.. Contexts], [.. Roles], [.. Terms], [.. Accepted], [.. Errors], [.. Layers], [.. CompositionRoots]);
+        public readonly List<RelationDecl> Relations = [];
+        public Annotations ToAnnotations() => new([.. Contexts], [.. Roles], [.. Terms], [.. Accepted], [.. Errors], [.. Layers], [.. CompositionRoots], [.. Relations]);
     }
 
     /// <summary>Reads one attribute if it is an architecture attribute (namespace <c>Architecture</c>); <paramref name="type"/> is null on the assembly.</summary>
@@ -145,7 +146,10 @@ public static class FactExtractor
                 break;
             case "Layer" when self is null && Pos(0) is { } layer && ctor.Length == 2 && ctor[1].Value is int ring:
                 var disabled = Arg("DisabledRules") is { Kind: TypedConstantKind.Array, IsNull: false } d ? d.Values.Select(RuleOf).OfType<Rule>().ToArray() : [];
-                acc.Layers.Add(new(layer, ring, disabled, at));
+                acc.Layers.Add(new(layer, ring, disabled, at, Strs(Arg("ForbiddenNamespaces"))));
+                break;
+            case "ContextRelation" when self is null && Pos(0) is { } from && Pos(1) is { } to && ctor.Length == 3 && ctor[2].Value is int pattern:
+                acc.Relations.Add(new(from, to, (ContextPattern)pattern, Type(Arg("Via")), at));
                 break;
             case "CompositionRoot" when self is null:
                 acc.CompositionRoots.Add(at);

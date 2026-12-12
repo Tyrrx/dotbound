@@ -27,7 +27,7 @@ public static class Fixture
     public static async Task<(Facts Facts, Model Model)> Load(string name)
     {
         var f = await FactsOf(name);
-        return (f, Metadata.Materialize(f, new JsonModelStore().LoadConfig(f.Root)!));
+        return (f, Metadata.Materialize(f, new JsonModelStore().LoadConfig(f.Root)));
     }
 
     public static ArchTools Tools() => new(Composition.UseCases(new SolutionSession()));
@@ -39,14 +39,14 @@ public static class Fixture
     static readonly string Repo = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "../../../.."));
 
     /// <summary>Copies a fixture (without bin/obj) into a fresh temp dir and returns the solution path.</summary>
-    public static string Copy(string name, bool withMetadata = true)
+    public static string Copy(string name)
     {
         var target = Directory.CreateTempSubdirectory("arch-" + name).FullName;
         foreach (var file in Directory.EnumerateFiles(Root(name), "*", SearchOption.AllDirectories))
         {
             var rel = Path.GetRelativePath(Root(name), file);
             var parts = rel.Split(Path.DirectorySeparatorChar);
-            if (parts.Any(p => p is "bin" or "obj") || (!withMetadata && parts[0] == Metadata.Dir)) continue;
+            if (parts.Any(p => p is "bin" or "obj")) continue;
             Directory.CreateDirectory(Path.GetDirectoryName(Path.Combine(target, rel))!);
             if (file.EndsWith(".csproj"))   // the copy lives in a temp dir: point the attributes reference back at the repo
                 File.WriteAllText(Path.Combine(target, rel), File.ReadAllText(file).Replace("../../../../Architecture.Attributes/", Repo + "/Architecture.Attributes/"));

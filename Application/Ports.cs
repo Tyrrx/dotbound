@@ -10,14 +10,12 @@ public interface IFactSource
     Task<Facts> CurrentAsync(CancellationToken ct);
 }
 
-/// <summary>The solution-wide part of the model: .architecture/architecture.json and the decision records.</summary>
+/// <summary>The solution-wide part of the model: the optional .architecture/architecture.json and the decision records.</summary>
 public interface IModelStore
 {
     string ConfigPath(string root);
-    ArchitectureConfig? LoadConfig(string root);
-    /// <summary>Scaffolds the config; false (and nothing written) if it already exists.</summary>
-    bool Init(string root, string solutionFile);
-    /// <summary>Throws <see cref="ArgumentException"/> for an invalid config.</summary>
+    /// <summary><see cref="ArchitectureConfig.None"/> when there is no architecture.json.</summary>
+    ArchitectureConfig LoadConfig(string root);
     void SaveConfig(string root, ArchitectureConfig config);
     Adr[] LoadDecisions(string root);
     Adr SaveDecision(string root, string title, string status, string context, string decision, string consequences, string[] alternatives);

@@ -15,9 +15,9 @@ public class ToolTests
     static CancellationToken Ct => TestContext.Current.CancellationToken;
     static readonly JsonModelStore Store = new();
 
-    internal static async Task<(ArchTools Tools, string Root)> Open(string fixture, bool metadata = true)
+    internal static async Task<(ArchTools Tools, string Root)> Open(string fixture)
     {
-        var sln = Fixture.Copy(fixture, metadata);
+        var sln = Fixture.Copy(fixture);
         var tools = Fixture.Tools();
         await tools.LoadSolution(sln, Ct);
         return (tools, Path.GetDirectoryName(sln)!);
@@ -80,7 +80,7 @@ public class ToolTests
     {
         var (t, root) = await Open("Clean");
         const string file = "Clean.Domain/" + AnnotationWriter.AssemblyFile;
-        Edit(root, file, s => s.Replace("Layer(\"Domain\", 0)", "Layer(\"Domain\", 0, DisabledRules = new[] { Rule.ModelUnclassifiedType })"));
+        Edit(root, file, s => s.Replace("Layer(\"Domain\", 0, ", "Layer(\"Domain\", 0, DisabledRules = new[] { Rule.ModelUnclassifiedType }, "));
         var fix = Assert.Single((await t.ValidateModel(Ct)).Fixes);
         Assert.Equal((Rule.ModelUnknownReference, "Domain", "edit_code"), (fix.RuleId, fix.Symbol, fix.Tool));
         Edit(root, file, s => s.Replace("ModelUnclassifiedType", "NewOutsideCompositionRoot"));
@@ -88,38 +88,58 @@ public class ToolTests
     }
 
     [Fact]
-    public async Task Context_map_names_must_resolve()
+    public async Task Context_relations_are_materialized_and_must_resolve()
     {
         var (t, root) = await Open("Clean");
-        var cfg = Store.LoadConfig(root)!;
-        var status = await t.SetConfig(cfg with { ContextMap = new() { ["Ordering"] = [new("Shipping", ContextPattern.Conformist, null)] } }, Ct);
-        Assert.Contains("drift item(s) left", status);
-        var fix = Assert.Single((await t.ValidateModel(Ct)).Fixes);
-        Assert.Equal((Rule.ModelUnknownReference, "Shipping", "set_config"), (fix.RuleId, fix.Symbol, fix.Tool));
+        const string file = "Clean.Domain/" + AnnotationWriter.AssemblyFile;
+        Edit(root, file, s => s + "[assembly: BoundedContext(\"Billing\", Subdomain.Supporting)]\n"
+                                + "[assembly: ContextRelation(\"Ordering\", \"Billing\", ContextPattern.CustomerSupplier, Via = typeof(Clean.Domain.Ordering.Money))]\n");
+        Assert.True((await t.ValidateModel(Ct)).InSync);
+        var relation = Assert.Single(((BoundedContext)await t.GetMetadata("Ordering", Ct)).Relations);
+        Assert.Equal(new Relation("Billing", ContextPattern.CustomerSupplier, "Clean.Domain.Ordering.Money"), relation);
+
+        Edit(root, file, s => s.Replace("\"Billing\", ContextPattern", "\"Shipping\", ContextPattern").Replace("typeof(Clean.Domain.Ordering.Money)", "typeof(string)"));
+        var fixes = (await t.ValidateModel(Ct)).Fixes;
+        Assert.Equal([("Shipping", "edit_code"), ("System.String", "edit_code")], fixes.Select(x => (x.Symbol, x.Tool)).Order());
+        Assert.All(fixes, x => Assert.Equal(Rule.ModelUnknownReference, x.RuleId));
     }
 
     [Fact]
-    public async Task Init_scaffolds_once_and_never_overwrites()
+    public async Task Init_writes_only_attributes_once()
     {
-        var (t, root) = await Open("Clean", metadata: false);
+        var (t, root) = await Open("Clean");
         foreach (var file in Directory.EnumerateFiles(root, AnnotationWriter.AssemblyFile, SearchOption.AllDirectories)) File.Delete(file);
+        await Assert.ThrowsAsync<McpException>(() => t.ValidateModel(Ct));   // no layer declared: no model yet
         Assert.Contains("Created", await t.InitMetadata(Ct));
         Assert.Equal("using Architecture;\n[assembly: Layer(\"Presentation\", 2)]\n[assembly: CompositionRoot]\n", Read(root, "Clean.Api/" + AnnotationWriter.AssemblyFile));
-        Assert.Equal("using Architecture;\n[assembly: Layer(\"Domain\", 0)]\n", Read(root, "Clean.Domain/" + AnnotationWriter.AssemblyFile));
+        Assert.Equal("using Architecture;\n[assembly: Layer(\"Domain\", 0, ForbiddenNamespaces = new[] { \"Microsoft.EntityFrameworkCore*\", \"Microsoft.AspNetCore*\" })]\n",
+            Read(root, "Clean.Domain/" + AnnotationWriter.AssemblyFile));
         Assert.True((await t.ValidateModel(Ct)).InSync);
-        File.WriteAllText(Store.ConfigPath(root), File.ReadAllText(Store.ConfigPath(root)) + " ");
+        Assert.False(Directory.Exists(Path.Combine(root, Metadata.Dir)));
+        var before = Fixture.Snapshot(root);
         Assert.Contains("already exists", await t.InitMetadata(Ct));
-        Assert.EndsWith(" ", File.ReadAllText(Store.ConfigPath(root)));
+        Assert.Equal(before, Fixture.Snapshot(root));
+    }
+
+    [Fact]
+    public async Task Set_config_creates_architecture_json_with_only_the_disabled_rules()
+    {
+        var (t, root) = await Open("Clean");
+        Assert.False(File.Exists(Store.ConfigPath(root)));
+        await t.SetConfig(new([Rule.AnemicEntity]), Ct);
+        using var json = JsonDocument.Parse(File.ReadAllText(Store.ConfigPath(root)));
+        Assert.Equal("{\"disabledRules\":[\"AnemicEntity\"]}", JsonSerializer.Serialize(json.RootElement));
+        Assert.Equal([Rule.AnemicEntity], ((Application.LayersView)await t.GetMetadata("layers", Ct)).Config.DisabledRules);
     }
 
     [Fact]
     public async Task Classification_flow_suggest_then_set_then_check()
     {
-        var (t, root) = await Open("Clean", metadata: false);
+        var (t, root) = await Open("Clean");
         // keep the context declaration, drop every role: the code is declared but not classified yet
         foreach (var file in new[] { "Clean.Domain/Ordering.cs", "Clean.Application/PlaceOrder.cs", "Clean.Infrastructure/SqlOrderRepository.cs" })
             Edit(root, file, s => Regex.Replace(s, @"^\[(AggregateRoot|ValueObject|Dto|UseCase|Adapter)\b.*\n", "", RegexOptions.Multiline));
-        Assert.Contains("drift item(s) left", await t.InitMetadata(Ct));   // the context exists, so unclassified domain types are drift
+        Assert.False((await t.ValidateModel(Ct)).InSync);   // the context exists, so unclassified domain types are drift
 
         var suggestions = await t.SuggestClassification(ct: Ct);
         ElementKind? KindOf(string s) => suggestions.FirstOrDefault(x => x.Symbol == s)?.Kind;
@@ -305,8 +325,9 @@ public class ToolTests
         Assert.All(Rules.Catalogue, r => Assert.Contains(r.Id.ToString(), ArchResources.Rules()));
         using var schema = JsonDocument.Parse(ArchResources.Schema());
         Assert.Equal(2, schema.RootElement.EnumerateObject().Count());
-        Assert.Contains("ForbiddenNamespaces", ArchResources.Schema(), StringComparison.OrdinalIgnoreCase);
-        Assert.Contains("ContextMap", ArchResources.Schema(), StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("disabledRules", ArchResources.Schema());
+        Assert.DoesNotContain("forbiddenNamespaces", ArchResources.Schema(), StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("contextMap", ArchResources.Schema(), StringComparison.OrdinalIgnoreCase);
     }
 
     [Fact]
@@ -316,7 +337,9 @@ public class ToolTests
         Assert.Equal(3, await Cli.Create().RunAsync(["validate", Fixture.Sln("Dd")], Ct));
         Assert.Equal(0, await Cli.Create().RunAsync(["check", Fixture.Sln("Clean")], Ct));
         Assert.Equal(0, await Cli.Create().RunAsync(["validate", Fixture.Sln("Clean")], Ct));
-        Assert.Equal(2, await Cli.Create().RunAsync(["check", Fixture.Copy("Clean", withMetadata: false)], Ct));
+        var unlayered = Fixture.Copy("Clean");
+        foreach (var file in Directory.EnumerateFiles(Path.GetDirectoryName(unlayered)!, AnnotationWriter.AssemblyFile, SearchOption.AllDirectories)) File.Delete(file);
+        Assert.Equal(2, await Cli.Create().RunAsync(["check", unlayered], Ct));
     }
 
     [Fact]

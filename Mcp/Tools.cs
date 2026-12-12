@@ -41,7 +41,7 @@ public sealed class ArchTools(ArchitectureUseCases uc)
     public Task<LoadResult> LoadSolution([Description("Path to the .sln or .slnx")] string path, CancellationToken ct) =>
         Run(() => uc.LoadSolution(path, ct));
 
-    [McpServerTool(Name = "validate_model", ReadOnly = true), Description("Compare the architecture model (attributes in the code plus architecture.json) with the code. Lists drift (ModelUnknownReference, ModelUnclassifiedType, ModelUnlayeredProject) with concrete fixes. Call it after every code change.")]
+    [McpServerTool(Name = "validate_model", ReadOnly = true), Description("Compare the architecture model (the attributes in the code) with the code. Lists drift (ModelUnknownReference, ModelUnclassifiedType, ModelUnlayeredProject) with concrete fixes. Call it after every code change.")]
     public Task<ValidationResult> ValidateModel(CancellationToken ct) => Run(() => uc.ValidateModel(ct));
 
     [McpServerTool(Name = "get_dependency_graph", ReadOnly = true), Description("Dependency graph with Ca/Ce/instability, abstractness and distance (projects only) plus cycles. Refuses while the model is out of sync.")]
@@ -58,13 +58,13 @@ public sealed class ArchTools(ArchitectureUseCases uc)
     public Task<Suggestion[]> SuggestClassification([Description("Glob on project, namespace or type name")] string? scope = null, bool includeClassified = false, CancellationToken ct = default) =>
         Run(() => uc.SuggestClassification(scope, includeClassified, ct));
 
-    [McpServerTool(Name = "init_metadata"), Description("Scaffold .architecture/architecture.json next to the solution and write [assembly: Layer]/[assembly: CompositionRoot] into the projects whose names match a default layer (ArchitectureAnnotations.cs). Never overwrites.")]
+    [McpServerTool(Name = "init_metadata"), Description("Write [assembly: Layer] (Domain and Application with default ForbiddenNamespaces) and [assembly: CompositionRoot] into the projects whose names match a default layer (ArchitectureAnnotations.cs). Does nothing once any project declares a layer; creates no architecture.json.")]
     public Task<string> InitMetadata(CancellationToken ct = default) => Run(() => uc.InitMetadata(ct));
 
-    [McpServerTool(Name = "get_metadata", ReadOnly = true), Description("Read the model. section: omit for everything, 'layers' for architecture.json plus the layers and composition roots declared by the attributes, 'decisions' for ADRs, or a bounded context name (as materialized from the attributes).")]
+    [McpServerTool(Name = "get_metadata", ReadOnly = true), Description("Read the model. section: omit for everything, 'layers' for the globally disabled rules plus the layers (ring, disabled rules, forbidden namespaces) and composition roots declared by the attributes, 'decisions' for ADRs, or a bounded context name (as materialized from the attributes).")]
     public Task<object> GetMetadata(string? section = null, CancellationToken ct = default) => Run(() => uc.GetMetadata(section, ct));
 
-    [McpServerTool(Name = "set_config"), Description("Replace architecture.json (forbidden namespaces per layer name, globally disabled rules, and contextMap: relations between bounded contexts keyed by the upstream-using context). Layers, per-layer disabled rules and the composition root are attributes: [assembly: Layer(\"Tests\", 3, DisabledRules = new[] { Rule.NewOutsideCompositionRoot })], [assembly: CompositionRoot]. Read it with get_metadata('layers') first.")]
+    [McpServerTool(Name = "set_config"), Description("Replace the rules disabled for the whole solution (drift rules included) in the optional .architecture/architecture.json, creating it if needed. Everything else is an attribute: layers with per-layer disabled rules and forbidden namespaces [assembly: Layer(\"Domain\", 0, ForbiddenNamespaces = new[] { \"Microsoft.EntityFrameworkCore*\" })], [assembly: CompositionRoot], and relations between contexts [assembly: ContextRelation(\"Ordering\", \"Billing\", ContextPattern.CustomerSupplier, Via = typeof(...))]. Read it with get_metadata('layers') first.")]
     public Task<string> SetConfig(ArchitectureConfig config, CancellationToken ct = default) => Run(() => uc.SetConfig(config, ct));
 
     [McpServerTool(Name = "set_classification"), Description("Batch-assign types to a bounded context with a role by writing the role attribute (e.g. [ValueObject]) on each type's declaration, replacing any role it had. The contexts must already be declared with [assembly: BoundedContext]. Aggregate members, events and repositories belong in the [AggregateRoot] attribute instead.")]
@@ -94,7 +94,7 @@ public static class ArchResources
     public static string Rules() =>
         "| Rule | Source | Check |\n|---|---|---|\n" + string.Join("\n", global::Core.Rules.Catalogue.Select(r => $"| {r.Id} | {r.Source} | {r.Check} |"));
 
-    [McpServerResource(UriTemplate = "arch://schema", Name = "schema", MimeType = "application/json"), Description("JSON Schemas of the files under .architecture/. Layers, composition root, contexts, roles, glossary and accepted violations are attributes in the code (namespace Architecture).")]
+    [McpServerResource(UriTemplate = "arch://schema", Name = "schema", MimeType = "application/json"), Description("JSON Schemas of the optional files under .architecture/. Layers (with forbidden namespaces), composition root, contexts, context relations, roles, glossary and accepted violations are attributes in the code (namespace Architecture).")]
     public static string Schema()
     {
         JsonNode S(Type t) => JsonSchemaExporter.GetJsonSchemaAsNode(JsonModelStore.Json, t);
@@ -126,7 +126,7 @@ public static class ArchPrompts
          2. Propose bounded contexts (name, subdomain core/supporting/generic, namespaces) and ask the user to confirm; the server only suggests roles, you decide.
          3. Declare each context in the code that owns it: [assembly: BoundedContext("Name", Subdomain.Core, Namespaces = ["My.Domain.Name*"])]
             (namespace Architecture, package/project Architecture.Attributes). Put [AggregateRoot(Members = ..., Invariants = ..., Events = ..., Repository = typeof(...))]
-            on each root and [GlossaryTerm("Term", "meaning")] on the types the language names. Relations between contexts go in contextMap via set_config.
+            on each root and [GlossaryTerm("Term", "meaning")] on the types the language names. Relations between contexts are [assembly: ContextRelation("Using", "Used", ContextPattern.CustomerSupplier)].
          4. set_classification for the remaining types (it writes the role attributes).
          5. validate_model and check_architecture for ModelUnknownReference/ModelUnclassifiedType and the DDD rules; fix what is wrong.
          """;
@@ -137,19 +137,19 @@ public static class ArchPrompts
          1. check_architecture, then check_architecture(ruleIds, details: true) for the rules involved; pick the violations that matter.
          2. simulate_change for any model change (layers, contexts, relations) and read what it introduces or resolves.
          3. Refactor the code with your refactoring tools.
-         4. validate_model. Repair every drift item (edit the attribute it points at, set_classification or set_config) until the model is in sync.
+         4. validate_model. Repair every drift item (edit the attribute it points at or set_classification) until the model is in sync.
          5. check_architecture again: the violation must be gone and no new one introduced.
          6. record_decision for every decision that was not obvious (alternatives included). Use baseline_violations only for debt the user explicitly accepts.
          """;
 
     public const string Instructions = """
                                        This server checks a .NET solution against its architecture model. The model lives next to the code: bounded contexts, roles,
-                                       aggregates, glossary terms, layers, the composition root and accepted violations are attributes (namespace Architecture, e.g. [assembly: BoundedContext(...)],
-                                       [assembly: Layer("Domain", 0)], [AggregateRoot], [ValueObject], [AcceptViolation]); forbidden namespaces, globally disabled rules,
-                                       the context map and decisions are in .architecture/.
+                                       aggregates, glossary terms, layers with their forbidden namespaces, the composition root, context relations and accepted violations
+                                       are attributes (namespace Architecture, e.g. [assembly: BoundedContext(...)], [assembly: Layer("Domain", 0)], [assembly: ContextRelation(...)],
+                                       [AggregateRoot], [ValueObject], [AcceptViolation]); globally disabled rules (optional) and decisions are in .architecture/.
                                        The model must always describe the code. Every tool re-reads changed files; check_architecture, get_dependency_graph, simulate_change,
                                        record_decision and baseline_violations refuse with MODEL OUT OF SYNC while it does not.
-                                       After every code change call validate_model and repair the model (edit the attribute it points at, set_classification or set_config)
+                                       After every code change call validate_model and repair the model (edit the attribute it points at or set_classification)
                                        before doing anything else. Use set_classification for bulk role changes. Never edit the files under .architecture/ by hand.
                                        """;
 }

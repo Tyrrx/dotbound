@@ -7,7 +7,7 @@ using Core;
 
 namespace Infrastructure;
 
-/// <summary>The solution-wide part of the model as JSON under <c>.architecture/</c>: architecture.json and decisions/.</summary>
+/// <summary>The solution-wide part of the model as JSON under <c>.architecture/</c>: the optional architecture.json and decisions/.</summary>
 public sealed class JsonModelStore : IModelStore
 {
     public static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web)
@@ -30,27 +30,14 @@ public sealed class JsonModelStore : IModelStore
 
     static T? Read<T>(string path) => File.Exists(path) ? JsonSerializer.Deserialize<T>(File.ReadAllText(path), Json) : default;
 
-    public ArchitectureConfig? LoadConfig(string root) => Read<ArchitectureConfig>(ConfigPath(root));
+    public ArchitectureConfig LoadConfig(string root) =>
+        Read<ArchitectureConfig>(ConfigPath(root)) is { } c ? c with { DisabledRules = c.DisabledRules ?? [] } : ArchitectureConfig.None;
 
     public Adr[] LoadDecisions(string root) =>
         !Directory.Exists(DecisionsDir(root)) ? [] :
             [.. Directory.EnumerateFiles(DecisionsDir(root), "*.json").Order().Select(f => Read<Adr>(f)!)];
 
-    /// <summary>Scaffolds architecture.json; returns false (and writes nothing) if it already exists.</summary>
-    public bool Init(string root, string solutionFile)
-    {
-        if (File.Exists(ConfigPath(root))) return false;
-        string[] forbidden = ["Microsoft.EntityFrameworkCore*", "Microsoft.AspNetCore*"];
-        Write(ConfigPath(root), new ArchitectureConfig(1, Path.GetRelativePath(Path.Combine(root, Metadata.Dir), solutionFile).Replace('\\', '/'),
-            new() { ["Domain"] = forbidden, ["Application"] = forbidden }, []));
-        return true;
-    }
-
-    public void SaveConfig(string root, ArchitectureConfig cfg)
-    {
-        if (cfg.SchemaVersion != 1) throw new ArgumentException("schemaVersion must be 1.");
-        Write(ConfigPath(root), cfg);
-    }
+    public void SaveConfig(string root, ArchitectureConfig cfg) => Write(ConfigPath(root), cfg with { DisabledRules = cfg.DisabledRules ?? [] });
 
     public Adr SaveDecision(string root, string title, string status, string context, string decision, string consequences, string[] alternatives)
     {

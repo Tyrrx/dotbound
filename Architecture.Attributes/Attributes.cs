@@ -3,10 +3,12 @@ using System.Diagnostics;
 
 // The architecture model of a solution, written next to the code it describes. dotnet-architecture-mcp reads these attributes
 // from source with Roslyn. [Conditional] keeps them out of the compiled assemblies: they cost nothing at runtime.
-// Solution-wide settings (forbidden namespaces, globally disabled rules, context map, decisions) live in .architecture/architecture.json.
+// Only the globally disabled rules (optional .architecture/architecture.json) and the decision records live outside the code.
 namespace Architecture;
 
 public enum Subdomain { Core, Supporting, Generic }
+
+public enum ContextPattern { Partnership, SharedKernel, CustomerSupplier, Conformist, AntiCorruptionLayer, OpenHostService, PublishedLanguage, SeparateWays, BigBallOfMud }
 
 /// <summary>Declares a bounded context, usually in the project that holds its domain model. Types join it by naming it,
 /// by living in one of its <see cref="Namespaces"/>, or by being in the only project that declares a context.</summary>
@@ -18,6 +20,18 @@ public sealed class BoundedContextAttribute(string name, Subdomain subdomain) : 
     public string? Vision { get; set; }
     /// <summary>Namespace globs (<c>*</c> wildcard) whose types belong to this context.</summary>
     public string[]? Namespaces { get; set; }
+}
+
+/// <summary>A relation of the context map: <paramref name="from"/> (the using, downstream context) depends on <paramref name="to"/>
+/// following <paramref name="pattern"/>. Usually declared in the project that declares <paramref name="from"/>.</summary>
+[Conditional("ARCHITECTURE_ANNOTATIONS"), AttributeUsage(AttributeTargets.Assembly, AllowMultiple = true)]
+public sealed class ContextRelationAttribute(string from, string to, ContextPattern pattern) : Attribute
+{
+    public string From { get; } = from;
+    public string To { get; } = to;
+    public ContextPattern Pattern { get; } = pattern;
+    /// <summary>The translation type (e.g. the anti-corruption layer) through which <see cref="From"/> uses <see cref="To"/>.</summary>
+    public Type? Via { get; set; }
 }
 
 /// <summary>Base of the DDD/Clean roles. <paramref name="context"/> is needed only when it cannot be inferred.</summary>
@@ -85,7 +99,7 @@ public enum Rule
 }
 
 /// <summary>Puts the project into a layer. Every project of a layer declares the same <paramref name="name"/>, <paramref name="ring"/>
-/// (0 is the innermost) and <see cref="DisabledRules"/>.</summary>
+/// (0 is the innermost), <see cref="DisabledRules"/> and <see cref="ForbiddenNamespaces"/>.</summary>
 [Conditional("ARCHITECTURE_ANNOTATIONS"), AttributeUsage(AttributeTargets.Assembly)]
 public sealed class LayerAttribute(string name, int ring) : Attribute
 {
@@ -93,6 +107,8 @@ public sealed class LayerAttribute(string name, int ring) : Attribute
     public int Ring { get; } = ring;
     /// <summary>Rules not reported for code in this layer, e.g. NewOutsideCompositionRoot for tests. Model drift rules cannot be disabled.</summary>
     public Rule[]? DisabledRules { get; set; }
+    /// <summary>Namespace globs (<c>*</c> wildcard) that code in this layer must not use, e.g. <c>Microsoft.EntityFrameworkCore*</c>.</summary>
+    public string[]? ForbiddenNamespaces { get; set; }
 }
 
 /// <summary>Marks the project that wires the application together; it may instantiate Infrastructure types.</summary>

@@ -49,7 +49,7 @@ public static class Cli
         foreach (var d in loaded.LoadDiagnostics) Console.Error.WriteLine($"load: {d}");
         if (await uc.CurrentModel(ct) is null)
         {
-            AnsiConsole.MarkupLineInterpolated($"[red]No {Metadata.Dir}/architecture.json next to the solution; run init_metadata first.[/]");
+            AnsiConsole.MarkupLineInterpolated($"[red]No project declares [[assembly: Layer]]; run init_metadata first.[/]");
             return (uc, 2);
         }
         var v = await uc.ValidateModel(ct, forCli: true);

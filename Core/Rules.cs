@@ -84,7 +84,7 @@ public static class Rules
         new(Rule.RepositoryMisplaced, "DDD: repositories", "A repository interface lives outside the Domain layer, or its implementation lives inside it."),
         new(Rule.TechnicalNameInDomain, "DDD: ubiquitous language", "A Domain-layer type is named Manager/Helper/Processor/Utils/Data*."),
         new(Rule.UndeclaredContextDependency, "DDD: context mapping", "A type references another bounded context without a declared relation, or bypasses the relation's ACL type."),
-        new(Rule.ModelUnknownReference, "Metadata drift", "An attribute or architecture.json names a context, type or project that does not exist, or a type's context cannot be inferred."),
+        new(Rule.ModelUnknownReference, "Metadata drift", "An attribute names a context, type or project that does not exist, or a type's context cannot be inferred."),
         new(Rule.ModelUnclassifiedType, "Metadata drift", "A public Domain-layer type is not classified in any context (only checked once contexts exist)."),
         new(Rule.ModelUnlayeredProject, "Metadata drift", "A solution project matches no layer."),
         new(Rule.StaleAccept, "Model hygiene", "An [AcceptViolation] matches no current violation: the violation was fixed or the rule is disabled."),
@@ -154,8 +154,7 @@ public static class Rules
     {
         foreach (var r in f.Refs)
         {
-            if (Metadata.LayerOf(c, r.FromProject) is not { } layer
-                || !c.Config.ForbiddenNamespaces.TryGetValue(layer.Name, out var banned)
+            if (Metadata.LayerOf(c, r.FromProject) is not { ForbiddenNamespaces: { } banned } layer
                 || !banned.Any(g => Metadata.Glob(g, r.ToNs))) continue;
             yield return new(Rule.FrameworkInInnerLayer, Severity.Error, r.File, r.Line, r.FromProject,
                 $"{layer.Name} code uses framework namespace {r.ToNs}.",
@@ -203,7 +202,7 @@ public static class Rules
     {
         foreach (var t in ix.OfKind(ElementKind.UseCase))
         {
-            if (LayerName(c, t.Project) is not { } layer || !c.Config.ForbiddenNamespaces.TryGetValue(layer, out var banned)) continue;
+            if (Metadata.LayerOf(c, t.Project)?.ForbiddenNamespaces is not { } banned) continue;
             foreach (var s in t.SignatureTypes.Where(s => banned.Any(g => Metadata.Glob(g, s))))
                 yield return At(Rule.UseCaseLeaksFrameworkType, Severity.Warning, t, $"Use case {t.Name} exposes {s} in its public signature.",
                     "Accept and return plain request/response DTOs.");

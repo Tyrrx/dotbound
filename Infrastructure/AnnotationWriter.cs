@@ -49,8 +49,12 @@ public sealed class AnnotationWriter : IAnnotationWriter
         {
             var attributes = new List<string>();
             if (!layered.Contains(p.Name) && layers.FirstOrDefault(l => l.Projects.Any(g => Metadata.Glob(g, p.Name))) is { } l)
-                attributes.Add($"Layer({Literal(l.Name)}, {l.Ring}" + (l.DisabledRules is { Length: > 0 } rules
-                    ? $", DisabledRules = new[] {{ {string.Join(", ", rules.Select(r => $"Rule.{r}"))} }})" : ")"));
+            {
+                var args = new List<string> { Literal(l.Name), $"{l.Ring}" };
+                if (l.DisabledRules is { Length: > 0 } rules) args.Add($"DisabledRules = new[] {{ {string.Join(", ", rules.Select(r => $"Rule.{r}"))} }}");
+                if (l.ForbiddenNamespaces is { Length: > 0 } ns) args.Add($"ForbiddenNamespaces = new[] {{ {string.Join(", ", ns.Select(Literal))} }}");
+                attributes.Add($"Layer({string.Join(", ", args)})");
+            }
             if (!hasRoot && p.Name == compositionRoot) attributes.Add("CompositionRoot");
             if (attributes.Count > 0) AppendAssembly(facts, p.Name, attributes);
         }

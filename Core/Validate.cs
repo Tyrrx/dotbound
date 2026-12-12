@@ -20,7 +20,6 @@ public static class Validate
 
     static DriftFix Fix(Facts f, Model m, Violation v) => v.RuleId switch
     {
-        Rule.ModelUnknownReference when v.File?.EndsWith("architecture.json") == true => new(v.RuleId, v.Symbol, v.Message, "set_config", [], null),
         Rule.ModelUnknownReference => new(v.RuleId, v.Symbol, v.Message, EditCode, [], null, $"{v.File}:{v.Line}"),
         Rule.ModelUnclassifiedType => new(v.RuleId, v.Symbol, v.Message, "set_classification", [],
             Suggest.For(f, m, v.Symbol, includeClassified: false).FirstOrDefault(s => s.Symbol == v.Symbol)),
@@ -36,8 +35,8 @@ public static class Validate
         {
             "MODEL OUT OF SYNC: the architecture model no longer matches the code.",
             forCli
-                ? "Repair it before doing anything else (attributes in the code, architecture.json via the dotnet-architecture MCP tools):"
-                : "Repair it before doing anything else (attributes in the code, architecture.json via this server's tools):",
+                ? "Repair it before doing anything else (edit the attributes in the code, or use the dotnet-architecture MCP tools):"
+                : "Repair it before doing anything else (edit the attributes in the code, or use this server's tools):",
         };
         foreach (var x in fixes.Take(max))
         {

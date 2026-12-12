@@ -1,9 +1,0 @@
-{
-  "schemaVersion": 1,
-  "solution": "../Shop.slnx",
-  "forbiddenNamespaces": {
-    "Domain": ["Microsoft.EntityFrameworkCore*", "Microsoft.AspNetCore*"],
-    "Application": ["Microsoft.EntityFrameworkCore*", "Microsoft.AspNetCore*"]
-  },
-  "disabledRules": []
-}

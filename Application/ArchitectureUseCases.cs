@@ -24,9 +24,12 @@ public sealed class ArchitectureUseCases(IFactSource facts, IModelStore store, I
         catch (ArgumentException e) { throw new UseCaseException(e.Message); }
     }
 
-    static Model Empty => new(new(1, "", [], []), [], [], []);
+    static Model Empty => new(ArchitectureConfig.None, [], [], []);
 
-    public Model? LoadModel(Facts f) => store.LoadConfig(f.Root) is { } c ? Metadata.Materialize(f, c) : null;
+    /// <summary>A solution has a model once some project declares [assembly: Layer]; architecture.json is optional.</summary>
+    static bool HasModel(Facts f) => f.Annotations.Layers.Length > 0;
+
+    public Model? LoadModel(Facts f) => HasModel(f) ? Metadata.Materialize(f, store.LoadConfig(f.Root)) : null;
 
     Model RequireModel(Facts f) => LoadModel(f) ?? throw new UseCaseException("No architecture model yet; call init_metadata first.");
 
@@ -58,10 +61,10 @@ public sealed class ArchitectureUseCases(IFactSource facts, IModelStore store, I
     public async Task<LoadResult> LoadSolution(string path, CancellationToken ct)
     {
         var f = await facts.OpenAsync(path, ct);
-        return new(f.SolutionPath, [.. f.Projects.Select(p => p.Name)], store.LoadConfig(f.Root) is not null, f.Diagnostics);
+        return new(f.SolutionPath, [.. f.Projects.Select(p => p.Name)], HasModel(f), f.Diagnostics);
     }
 
-    /// <summary>The current model, or null when there is no architecture.json (CLI exit code 2).</summary>
+    /// <summary>The current model, or null when no project declares a layer (CLI exit code 2).</summary>
     public async Task<Model?> CurrentModel(CancellationToken ct) => LoadModel(await facts.CurrentAsync(ct));
 
     public async Task<ValidationResult> ValidateModel(CancellationToken ct, bool forCli = false)
@@ -112,10 +115,10 @@ public sealed class ArchitectureUseCases(IFactSource facts, IModelStore store, I
     public async Task<string> InitMetadata(CancellationToken ct)
     {
         var f = await facts.CurrentAsync(ct);
-        if (!store.Init(f.Root, f.SolutionPath)) return $"{store.ConfigPath(f.Root)} already exists; not changed.";
+        if (HasModel(f)) return "The model already exists (a project declares [assembly: Layer]); not changed.";
         var presentation = Metadata.DefaultLayers.Single(l => l.Name == "Presentation");
         writer.DeclareLayers(f, Metadata.DefaultLayers, f.Projects.Select(p => p.Name).FirstOrDefault(p => presentation.Projects.Any(g => Metadata.Glob(g, p))));
-        return $"Created {store.ConfigPath(f.Root)} and [assembly: Layer] attributes for the projects whose names match a default layer. "
+        return "Created [assembly: Layer] attributes for the projects whose names match a default layer. "
                + "Review them, add the ones still missing and check [assembly: CompositionRoot]." + await SyncStatus(ct);
     }
 
