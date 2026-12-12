@@ -492,3 +492,6 @@ riderModule.iml
 # Nix
 result
 result-*
+
+# direnv
+.direnv/
