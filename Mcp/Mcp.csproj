@@ -18,6 +18,10 @@
     </ItemGroup>
 
     <ItemGroup>
+        <EmbeddedResource Include="ArchValidate.targets" LogicalName="ArchValidate.targets" />
+    </ItemGroup>
+
+    <ItemGroup>
         <Using Include="Architecture.Rule" Alias="Rule" />
     </ItemGroup>
 </Project>

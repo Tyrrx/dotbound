@@ -9,6 +9,7 @@ dotnet run --project Mcp                              # MCP server on stdio
 claude mcp add dotnet-arch -- dotnet run --project <repo>/Mcp
 dotnet run --project Mcp -- check <solution> [--fail-on info|warning|error] [--include-baselined]   # CI
 dotnet run --project Mcp -- validate <solution>       # model still matches the code? (hooks)
+dotnet run --project Mcp -- install-build-check <solution>   # every solution build validates the model
 dotnet test --project Tests                           # xunit v3 on Microsoft Testing Platform
 ```
 Nix (x86_64/aarch64 Linux; the package bundles the .NET SDK, which MSBuild needs at runtime):
@@ -17,7 +18,7 @@ nix run <repo> -- check <solution>                    # or: nix build → ./resu
 claude mcp add dotnet-arch -- nix run <repo>
 nix build .#default.fetch-deps && ./result deps.json  # regenerate deps.json after changing NuGet packages
 ```
-Exit codes: 0 clean, 1 a non-baselined violation reaches `--fail-on` (default `error`), 2 no model (no project declares `[assembly: Layer]`), 3 model out of sync.
+Exit codes: 0 clean, 1 a non-baselined violation reaches `--fail-on` (default `error`), 2 no model (no project declares `[assembly: Layer]`), 3 model out of sync. `check` and `validate` take `--format msbuild` to print one canonical MSBuild diagnostic per item (`<file>(<line>): error ARCH-<Rule>: ...`) instead of text.
 
 ## Model consistency
 The model must always describe the code. Every tool re-reads changed files (edits are patched in, added/removed files and project changes reload the solution). Because the attributes reference types with `typeof`, a rename or move in the IDE updates the model with the code. Drift is:
@@ -33,6 +34,21 @@ To validate even when the agent does not call the server, add a Claude Code Stop
 { "hooks": { "Stop": [ { "hooks": [ { "type": "command",
   "command": "dotnet <repo>/Mcp/bin/Release/net11.0/Mcp.dll validate MySolution.slnx >&2 || exit 2" } ] } ] } }
 ```
+
+### Enforce in the build
+Every agent runs `dotnet build`, so the build is the one check no agent can skip:
+```
+dotnet-architecture-mcp install-build-check MySolution.slnx
+```
+This writes `.architecture/ArchValidate.targets` (owned by the tool; run the command again to upgrade it) and one guarded `<Import>` into `Directory.Solution.targets` next to the solution. It creates that file if needed, keeping a `Directory.Solution.targets` from a parent directory in effect. From then on:
+
+- `dotnet build X.slnx`, `--no-incremental` rebuilds and `dotnet test` (Microsoft Testing Platform mode) run `validate` once; drift fails the build with one `ARCH-<Rule>` error per item, at the file and line to fix. Single-project builds skip the check.
+- No model (no project declares `[assembly: Layer]`): the check is skipped.
+- `-p:ArchValidate=false` turns it off for one build.
+
+The build finds the tool like this: if a local tool manifest (`.config/dotnet-tools.json`) lists `dotnet-architecture-mcp`, that pinned version runs (`dotnet tool run`; no fallback, so run `dotnet tool restore` after cloning). Otherwise `dotnet-architecture-mcp` from PATH runs, for example from this flake. If neither works, the build fails and says how to install it.
+
+Building a solution with the check inside a Nix derivation: the sandbox has no restored tools and no network. Either pass `dotnetFlags = [ "-p:ArchValidate=false" ];`, or add this flake's package to `nativeBuildInputs` so the tool is on PATH.
 
 ## Where the model lives
 What belongs to a type or project is an attribute in the code, from the `Architecture.Attributes` class library (namespace `Architecture`, netstandard2.0, no dependencies). The attributes are `[Conditional]`, so they are not compiled into your assemblies. The tool reads them from source with Roslyn.
