@@ -6,7 +6,7 @@ let
     inherit version;
     src = lib.fileset.toSource {
       root = ../.;
-      fileset = lib.fileset.unions [ ../src ../global.json ../README.md ../Directory.Build.props ];
+      fileset = lib.fileset.unions [ ../src ../global.json ../README.md ../Directory.Build.props ../assets/icon.png ];
     };
     projectFile = "src/Mcp/Mcp.csproj";
     nugetDeps = ../deps.json;

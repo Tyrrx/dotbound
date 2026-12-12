@@ -5,6 +5,7 @@
         <Authors>David Retzlaff</Authors>
         <PackageLicenseExpression>MIT</PackageLicenseExpression>
         <PackageReadmeFile>README.md</PackageReadmeFile>
+        <PackageIcon>icon.png</PackageIcon>
         <RepositoryUrl>https://github.com/Tyrrx/dotbound</RepositoryUrl>
         <PackageProjectUrl>https://github.com/Tyrrx/dotbound</PackageProjectUrl>
         <PackageTags>mcp;architecture;ddd;clean-architecture;roslyn</PackageTags>
@@ -12,6 +13,7 @@
 
     <ItemGroup>
         <None Include="$(MSBuildThisFileDirectory)README.md" Pack="true" PackagePath="/" Visible="false" />
+        <None Include="$(MSBuildThisFileDirectory)assets/icon.png" Pack="true" PackagePath="/" Visible="false" />
     </ItemGroup>
 
 </Project>
