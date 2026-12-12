@@ -7,7 +7,7 @@ Enforces the architecture model during `dotnet build` of a solution, so that any
 ## ADDED Requirements
 
 ### Requirement: Solution build validates the model
-When the build check is installed, building or rebuilding the solution SHALL run the model validation exactly once per build, after all projects have been built.
+When the build check is installed, building, rebuilding or testing the solution SHALL run the model validation exactly once per invocation.
 
 #### Scenario: Build of an in-sync solution
 - **GIVEN** the build check is installed and the model is in sync with the code
@@ -19,6 +19,12 @@ When the build check is installed, building or rebuilding the solution SHALL run
 - **GIVEN** the build check is installed
 - **WHEN** the user runs `dotnet build X.slnx --no-incremental`
 - **THEN** validation runs once
+
+#### Scenario: Testing the solution also validates
+- **GIVEN** the build check is installed
+- **WHEN** the user runs `dotnet test X.slnx`
+- **THEN** validation runs once, before the tests run
+- **AND** drift fails the run
 
 #### Scenario: Single-project build skips the check
 - **GIVEN** the build check is installed
@@ -52,27 +58,46 @@ Setting the MSBuild property `ArchValidate` to `false` SHALL disable the build c
 - **THEN** validation does not run
 - **AND** the build succeeds
 
-### Requirement: Missing tool fails with a clear message
-When the tool cannot be run because it is not restored or not installed, the build SHALL fail with a message telling the user to run `dotnet tool restore`.
+### Requirement: Tool lookup prefers the pinned tool, then PATH
+If a local tool manifest, found from the solution directory upward, lists `dotnet-architecture-mcp`, the build check SHALL run that pinned tool. Otherwise it SHALL run `dotnet-architecture-mcp` from PATH.
 
-#### Scenario: Tool not restored
-- **GIVEN** the tool manifest lists the tool but `dotnet tool restore` has not been run
+#### Scenario: Tool in the manifest
+- **GIVEN** the manifest lists the tool and it is restored, and a different version is also on PATH
+- **WHEN** the user builds the solution
+- **THEN** the manifest's version runs
+
+#### Scenario: Binary on PATH only
+- **GIVEN** no manifest lists the tool and `dotnet-architecture-mcp` is on PATH, for example from the flake
+- **WHEN** the user builds the solution
+- **THEN** the binary from PATH runs
+
+### Requirement: Missing tool fails with a clear message
+When the tool cannot be run, the build SHALL fail with a message that names how to fix it: `dotnet tool restore` when the manifest lists the tool, otherwise installing it as a dotnet tool or putting `dotnet-architecture-mcp` on PATH.
+
+#### Scenario: Tool in the manifest but not restored
+- **GIVEN** the manifest lists the tool but `dotnet tool restore` has not been run
 - **WHEN** the user builds the solution
 - **THEN** the build fails
 - **AND** the error message contains `dotnet tool restore`
 
+#### Scenario: Tool nowhere
+- **GIVEN** no manifest lists the tool and it is not on PATH
+- **WHEN** the user builds the solution
+- **THEN** the build fails
+- **AND** the error message names `dotnet tool install` and PATH as remedies
+
 ### Requirement: Drift items as MSBuild diagnostics
-With `--format msbuild`, the `validate` and `check` commands SHALL print each drift item and each violation as one canonical MSBuild diagnostic. Each diagnostic uses the code `ARCH-<Rule>` and the file and line of the item when they are known. The build check SHALL use this format.
+With `--format msbuild`, the `validate` and `check` commands SHALL print each drift item and each violation as one canonical MSBuild diagnostic. Each diagnostic uses the code `ARCH-<Rule>` and the full path and line of the item's file when they are known. The build check SHALL use this format.
 
 #### Scenario: Drift item with a location
 - **GIVEN** a drift item for rule `ModelUnclassifiedType` at `Core/Order.cs` line 12
 - **WHEN** `validate X.slnx --format msbuild` runs
-- **THEN** it prints a line of the form `Core/Order.cs(12): error ARCH-ModelUnclassifiedType: <problem and repair step>`
+- **THEN** it prints a line of the form `<solution dir>/Core/Order.cs(12): error ARCH-ModelUnclassifiedType: <problem and repair step>`
 
 #### Scenario: Drift item without a location
 - **GIVEN** a drift item that has no source location
 - **WHEN** `validate X.slnx --format msbuild` runs
-- **THEN** it prints `<solution file>: error ARCH-<Rule>: <message>`
+- **THEN** it prints `<full path of the solution file>: error ARCH-<Rule>: <message>`
 
 #### Scenario: Exit codes are unchanged
 - **WHEN** `validate` or `check` runs with `--format msbuild`
@@ -120,10 +145,15 @@ When the install command creates `Directory.Solution.targets` and a `Directory.S
 - **AND** the targets from the parent still run when the solution builds
 
 ### Requirement: Install command reports what it did
-The install command SHALL list every file it created or changed. When the local tool manifest does not list the tool, it SHALL print the `dotnet tool install` command needed. It SHALL NOT install the tool or change the manifest itself.
+The install command SHALL list every file it created or changed. When the tool is neither listed in a local tool manifest nor on PATH, it SHALL print the `dotnet tool install` command needed. It SHALL NOT install the tool or change the manifest itself.
 
-#### Scenario: Tool missing from the manifest
-- **GIVEN** no `.config/dotnet-tools.json` lists the tool
+#### Scenario: Binary on PATH
+- **GIVEN** no manifest lists the tool but `dotnet-architecture-mcp` is on PATH
+- **WHEN** the install command runs
+- **THEN** it prints no install hint
+
+#### Scenario: Tool missing from the manifest and PATH
+- **GIVEN** no `.config/dotnet-tools.json` lists the tool and it is not on PATH
 - **WHEN** the install command runs
 - **THEN** it prints the files it wrote
 - **AND** it prints the `dotnet tool install` command for the tool

@@ -15,6 +15,11 @@ The MCP server and CLI SHALL be published on nuget.org as one .NET tool package.
 - **THEN** the manifest pins the installed version
 - **AND** `dotnet tool run dotnet-architecture-mcp validate X.slnx` works after `dotnet tool restore`
 
+#### Scenario: Binary from PATH instead of a tool
+- **GIVEN** the flake's package provides `dotnet-architecture-mcp` on PATH
+- **WHEN** the user runs `dotnet-architecture-mcp validate X.slnx`
+- **THEN** it behaves exactly like the dotnet tool of the same version
+
 #### Scenario: Same binary, both front ends
 - **WHEN** the installed tool is started with no arguments
 - **THEN** it serves MCP over stdio
@@ -37,7 +42,7 @@ The tool package SHALL be marked as an MCP server package and SHALL include an M
 - **THEN** the server starts over stdio and lists its tools
 
 ### Requirement: Attribute library is published separately
-The attribute library SHALL be published on nuget.org as its own package targeting netstandard2.0. Consumers reference it from the projects they analyse.
+The attribute library SHALL be published on nuget.org as its own package, `DotnetArchitecture.Attributes`, targeting netstandard2.0. Consumers reference it from the projects they analyse.
 
 #### Scenario: Reference from an analysed project
 - **WHEN** a consumer project references the attribute package
@@ -45,27 +50,30 @@ The attribute library SHALL be published on nuget.org as its own package targeti
 - **AND** none of the attributes appear in the consumer's compiled output
 
 ### Requirement: Tool and attribute versions are aligned
-Each release SHALL publish both packages with the same version number. The tool SHALL recognise every `Rule` member of the attribute package with the same version.
+Both packages SHALL always be packed with the same version number. The tool SHALL recognise every `Rule` member of the attribute package with the same version.
 
 #### Scenario: Matching versions
 - **GIVEN** a consumer uses the tool and the attribute package with the same version
 - **WHEN** an attribute uses any `Rule` member from that attribute package
 - **THEN** the tool reports no annotation error for that member
 
-### Requirement: Releases are published from version tags
-Pushing a version tag SHALL build, pack and publish both packages to nuget.org with that version, without manual steps. No other push SHALL publish packages.
+### Requirement: The flake is the single source of the version
+Both packages SHALL get their version from the `version` declared in `flake.nix`, and from nowhere else. The release packages SHALL be produced by the Nix build.
 
-#### Scenario: Tag push
-- **WHEN** a maintainer pushes the tag `v1.2.0`
-- **THEN** version `1.2.0` of both packages is published to nuget.org
+#### Scenario: Nix-built packages
+- **GIVEN** `flake.nix` declares version `1.2.0`
+- **WHEN** the flake's package outputs are built
+- **THEN** both nupkgs have version `1.2.0`
+- **AND** the build needs no network access or git history
 
-#### Scenario: Ordinary push
-- **WHEN** a commit is pushed without a version tag
-- **THEN** no package is published
+#### Scenario: Bumping the version
+- **WHEN** a maintainer changes the version in `flake.nix` and rebuilds
+- **THEN** both nupkgs and the installed binary report the new version
 
 ### Requirement: Packages carry public metadata
-Both packages SHALL include a license expression, a README, a repository URL and source link information.
+Both packages SHALL include a license expression, a README and a repository URL.
 
-#### Scenario: Package page
-- **WHEN** a user opens either package on nuget.org
-- **THEN** the README, license and repository link are shown
+#### Scenario: Packed metadata
+- **WHEN** either package is packed
+- **THEN** its `.nuspec` contains a license expression, a readme and a repository URL
+- **AND** the README file is inside the package

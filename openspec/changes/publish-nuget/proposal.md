@@ -2,7 +2,7 @@
 
 ## Why
 
-The tool is going to have a public release. Consumers need to install the MCP server and CLI with a pinned version, using standard .NET tooling (`dotnet tool install`, `dnx`), instead of relying on a binary on PATH. The build integration in `solution-build-validate` also needs a tool that `dotnet tool run` can resolve.
+The tool is going to have a public release. Consumers need to install the MCP server and CLI with a pinned version, using standard .NET tooling (`dotnet tool install`, `dnx`), either instead of a binary on PATH or next to it. The build integration in `solution-build-validate` also needs a tool that `dotnet tool run` can resolve.
 
 ## What Changes
 
@@ -10,14 +10,17 @@ The tool is going to have a public release. Consumers need to install the MCP se
   - `PackAsTool` and `ToolCommandName`.
   - `RollForward=Major`, so the tool keeps running on newer runtimes.
 - Mark the package as an MCP server (`McpServer` package type, `.mcp/server.json`), so clients can discover it and start it with `dnx`.
-- Publish `Architecture.Attributes` (netstandard2.0) as its own package.
+- Publish the attribute library (netstandard2.0) as its own package, `DotnetArchitecture.Attributes`. The project and the `Architecture` namespace stay unchanged.
   - Its version stays aligned with the tool, because the tool reads `Rule` members by name.
-- Package metadata: license, README, repository URL, icon and SourceLink.
-- A CI release workflow that packs and pushes both packages on a version tag. The nuget.org API key is stored as a CI secret.
+- The version comes from `flake.nix` and nowhere else. The release nupkgs are built by the flake (`packNupkg`), in line with the Nix-first build (see `CLAUDE.md`).
+- Package metadata: license, README and repository URL. No SourceLink: it needs git history, which the Nix sandbox does not have.
 - Documentation of the consumer setup:
-  - the tool manifest,
-  - an MCP config using `dotnet tool run`,
-  - the attributes package reference.
+  - NuGet: the tool manifest, an MCP config using `dotnet tool run` or `dnx`, and the attributes package reference.
+  - Nix users: the flake's package as a flake input, as an alternative to the dotnet tool.
+
+Out of scope:
+- a CI release workflow and pushing to nuget.org, which follow once the repository has a remote;
+- Nix-specific distribution such as overlays, consumer devShells or `nix profile`. NuGet is the distribution channel; the flake is the build.
 
 ## Capabilities
 
@@ -30,13 +33,11 @@ The tool is going to have a public release. Consumers need to install the MCP se
 ## Impact
 
 - `Mcp/Mcp.csproj` and `Architecture.Attributes/*.csproj`: packaging properties.
-- Possibly `Directory.Build.props` for the shared metadata and version.
-- New CI workflow, plus a nuget.org account and API key.
+- Possibly `Directory.Build.props` for the shared metadata.
+- `flake.nix`: package outputs that produce the two nupkgs, and a fileset extended with any new root build files.
 - `README.md`: consumer setup.
-- `flake.nix` stays the dev and Nix path and is unaffected.
 
 ## Open Questions
 
-- Are the package IDs (`dotnet-architecture-mcp`, `Architecture.Attributes`) still free on nuget.org? `Architecture.Attributes` is generic and may need a prefix.
-- Versioning scheme: manual tags or MinVer / GitVersion?
-- Which CI host runs the release?
+- Are the package IDs `dotnet-architecture-mcp` and `DotnetArchitecture.Attributes` still free on nuget.org? Check before the first push.
+- License and repository URL. Both are needed before the first push, and the repository has no remote yet.
