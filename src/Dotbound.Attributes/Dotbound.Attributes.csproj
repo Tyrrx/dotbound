@@ -7,4 +7,9 @@
         <RootNamespace>Dotbound</RootNamespace>
     </PropertyGroup>
 
+    <PropertyGroup>
+        <PackageId>Dotbound.Attributes</PackageId>
+        <Description>Attributes that declare the Dotbound architecture model (layers, bounded contexts, DDD roles) in C# code. [Conditional], so they are not compiled into your assemblies.</Description>
+    </PropertyGroup>
+
 </Project>

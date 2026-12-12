@@ -11,17 +11,21 @@ dotnet tool install Dotbound                          # pins the version in the 
 dotnet tool run dotbound check <solution>
 claude mcp add dotbound -- dotnet tool run dotbound
 ```
+The attributes the model is written in (see [Where the model lives](#where-the-model-lives)) are a separate package; add it to each project you annotate:
+```
+dotnet add package Dotbound.Attributes
+```
 With Nix, the flake's package (`bin/dotbound`) is the same tool; use it as a flake input or with `nix run` (see below).
 
 ## Run
 
 ```
-dotnet run --project Mcp                              # MCP server on stdio
-claude mcp add dotbound -- dotnet run --project <repo>/Mcp
-dotnet run --project Mcp -- check <solution> [--fail-on info|warning|error] [--include-baselined]   # CI
-dotnet run --project Mcp -- validate <solution>       # model still matches the code? (hooks)
-dotnet run --project Mcp -- install-build-check <solution>   # every solution build validates the model
-dotnet test --project Tests                           # xunit v3 on Microsoft Testing Platform
+dotnet run --project src/Mcp                          # MCP server on stdio
+claude mcp add dotbound -- dotnet run --project <repo>/src/Mcp
+dotnet run --project src/Mcp -- check <solution> [--fail-on info|warning|error] [--include-baselined]   # CI
+dotnet run --project src/Mcp -- validate <solution>   # model still matches the code? (hooks)
+dotnet run --project src/Mcp -- install-build-check <solution>   # every solution build validates the model
+dotnet test --project test/Tests                      # xunit v3 on Microsoft Testing Platform
 ```
 Nix (x86_64/aarch64 Linux; the package bundles the .NET SDK, which MSBuild needs at runtime):
 ```
@@ -88,7 +92,7 @@ Only what has no place in the code is JSON next to the solution, and both are op
 ```
 Schemas: resource `arch://schema`. Rule catalogue: resource `arch://rules`.
 
-This repo models itself the same way: `Core` (rules and model, no packages) ← `Application` (use cases and ports) ← `Infrastructure` (Roslyn reader and writer, JSON store) and `Mcp` (MCP and CLI adapters, composition root). See the `ArchitectureAnnotations.cs` files and check it with `dotnet run --project Mcp -- check dotbound.slnx`.
+This repo models itself the same way: `Core` (rules and model, no packages) ← `Application` (use cases and ports) ← `Infrastructure` (Roslyn reader and writer, JSON store) and `Mcp` (MCP and CLI adapters, composition root). See the `ArchitectureAnnotations.cs` files and check it with `dotnet run --project src/Mcp -- check dotbound.slnx`.
 
 ## Tools
 | Tool | Purpose |
