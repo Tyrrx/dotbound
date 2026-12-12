@@ -73,7 +73,7 @@ public class SyncTests
         // repair tools keep working while out of sync
         Assert.NotEmpty((await t.DescribeTypes("Clean.Domain", ct: Ct)).Items);
         Assert.Contains("Model in sync", await t.SetClassification([new("Clean.Domain.Ordering.Discount", "Ordering", ElementKind.ValueObject)], Ct));
-        Assert.Equal("using Architecture;\nnamespace Clean.Domain.Ordering;\n[ValueObject]\npublic record Discount(decimal Percent);\n",
+        Assert.Equal("using Dotbound;\nnamespace Clean.Domain.Ordering;\n[ValueObject]\npublic record Discount(decimal Percent);\n",
             File.ReadAllText(Path.Combine(root, "Clean.Domain/Discount.cs")));
         await t.GetDependencyGraph(ct: Ct);
     }
@@ -89,8 +89,26 @@ public class SyncTests
 
         var fix = Assert.Single((await t.ValidateModel(Ct)).Fixes);
         Assert.Equal((Rule.ModelUnlayeredProject, "edit_code", "Clean.Reporting/ArchitectureAnnotations.cs"), (fix.RuleId, fix.Tool, fix.At));
-        File.WriteAllText(Path.Combine(root, fix.At!), "using Architecture;\n[assembly: Layer(\"Reporting\", 2)]\n");
+        File.WriteAllText(Path.Combine(root, fix.At!), "using Dotbound;\n[assembly: Layer(\"Reporting\", 2)]\n");
         Assert.True((await t.ValidateModel(Ct)).InSync);
         await t.CheckArchitecture(ct: Ct);
+    }
+
+    [Fact]
+    public async Task Layer_attribute_outside_the_Dotbound_namespace_is_ignored()
+    {
+        var (t, root) = await ToolTests.Open("Clean");
+        Directory.CreateDirectory(Path.Combine(root, "Clean.Reporting"));
+        File.Copy(Path.Combine(root, "Clean.Domain/Clean.Domain.csproj"), Path.Combine(root, "Clean.Reporting/Clean.Reporting.csproj"));
+        File.WriteAllText(Path.Combine(root, "Clean.Reporting/OldLayer.cs"), """
+            namespace Architecture;
+            [System.AttributeUsage(System.AttributeTargets.Assembly)]
+            public sealed class LayerAttribute : System.Attribute { public LayerAttribute(string name, int ring) { } }
+            """);
+        File.WriteAllText(Path.Combine(root, "Clean.Reporting/ArchitectureAnnotations.cs"), "using Architecture;\n[assembly: Layer(\"Reporting\", 2)]\n");
+        Edit(root, "Clean.slnx", s => s.Replace("</Solution>", "  <Project Path=\"Clean.Reporting/Clean.Reporting.csproj\" />\n</Solution>"));
+
+        var fix = Assert.Single((await t.ValidateModel(Ct)).Fixes);
+        Assert.Equal((Rule.ModelUnlayeredProject, "Clean.Reporting/ArchitectureAnnotations.cs"), (fix.RuleId, fix.At));
     }
 }

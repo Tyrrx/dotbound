@@ -11,8 +11,8 @@
 
     <!-- Package metadata. PackAsTool is set only by the flake's nupkg output, so the default publish is unchanged. -->
     <PropertyGroup>
-        <PackageId>dotnet-architecture-mcp</PackageId>
-        <ToolCommandName>dotnet-architecture-mcp</ToolCommandName>
+        <PackageId>Dotbound</PackageId>
+        <ToolCommandName>dotbound</ToolCommandName>
         <Description>MCP server and CLI for DDD and Clean Architecture analysis of C# solutions.</Description>
         <Authors>David Retzlaff</Authors>
         <PackageLicenseExpression>MIT</PackageLicenseExpression>
@@ -37,6 +37,6 @@
     </ItemGroup>
 
     <ItemGroup>
-        <Using Include="Architecture.Rule" Alias="Rule" />
+        <Using Include="Dotbound.Rule" Alias="Rule" />
     </ItemGroup>
 </Project>

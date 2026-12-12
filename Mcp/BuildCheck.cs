@@ -8,7 +8,10 @@ namespace Mcp;
 /// <summary>Installs the solution-level build check: a tool-owned targets file, imported from Directory.Solution.targets.</summary>
 public static class BuildCheck
 {
-    public const string ToolId = "dotnet-architecture-mcp";
+    /// <summary>The NuGet package ID, shown in install hints.</summary>
+    public const string PackageId = "Dotbound";
+    /// <summary>The tool command: the name in a tool manifest and on PATH.</summary>
+    public const string Command = "dotbound";
     const string TargetsName = "ArchValidate.targets";
     const string DirTargets = "Directory.Solution.targets";
     static readonly string ImportPath = $"$(MSBuildThisFileDirectory){Metadata.Dir}/{TargetsName}";
@@ -40,9 +43,9 @@ public static class BuildCheck
             changed.Add(dirTargets);
 
         var manifest = Manifest(dir);
-        var pinned = manifest is not null && File.ReadAllText(manifest).Contains($"\"{ToolId}\"");
+        var pinned = manifest is not null && File.ReadAllText(manifest).Contains($"\"{Command}\"");
         var hint = pinned || (onPath ?? OnPath)() ? null
-            : (manifest is null ? "dotnet new tool-manifest\n" : "") + $"dotnet tool install {ToolId}";
+            : (manifest is null ? "dotnet new tool-manifest\n" : "") + $"dotnet tool install {PackageId}";
         return new(changed, hint);
     }
 
@@ -108,7 +111,7 @@ public static class BuildCheck
 
     static bool OnPath() =>
         (Environment.GetEnvironmentVariable("PATH") ?? "").Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries)
-        .Any(p => File.Exists(Path.Combine(p, ToolId)) || File.Exists(Path.Combine(p, ToolId + ".exe")));
+        .Any(p => File.Exists(Path.Combine(p, Command)) || File.Exists(Path.Combine(p, Command + ".exe")));
 }
 
 public sealed class InstallSettings : CommandSettings
@@ -132,7 +135,7 @@ public sealed class InstallBuildCheckCommand : Command<InstallSettings>
         foreach (var f in r.Changed) Console.WriteLine($"wrote {f}");
         Console.WriteLine("The solution build now validates the architecture model (opt out with -p:ArchValidate=false).");
         if (r.Hint is not null)
-            Console.WriteLine($"{BuildCheck.ToolId} is neither in a tool manifest nor on PATH. Install it:\n{r.Hint}");
+            Console.WriteLine($"{BuildCheck.Command} is neither in a tool manifest nor on PATH. Install it:\n{r.Hint}");
         return 0;
     }
 }

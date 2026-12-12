@@ -1,10 +1,10 @@
 using System;
 using System.Diagnostics;
 
-// The architecture model of a solution, written next to the code it describes. dotnet-architecture-mcp reads these attributes
+// The architecture model of a solution, written next to the code it describes. dotbound reads these attributes
 // from source with Roslyn. [Conditional] keeps them out of the compiled assemblies: they cost nothing at runtime.
 // Only the globally disabled rules (optional .architecture/architecture.json) and the decision records live outside the code.
-namespace Architecture;
+namespace Dotbound;
 
 public enum Subdomain { Core, Supporting, Generic }
 
@@ -88,7 +88,7 @@ public sealed class GlossaryTermAttribute(string term, string meaning) : Attribu
     public Type[]? Symbols { get; set; }
 }
 
-/// <summary>The rules dotnet-architecture-mcp checks; see arch://rules for what each one flags.</summary>
+/// <summary>The rules dotbound checks; see arch://rules for what each one flags.</summary>
 public enum Rule
 {
     DependencyPointsOutward, FrameworkInInnerLayer, DependencyCycle, UnstableDependency, UseCaseLeaksFrameworkType, NewOutsideCompositionRoot,

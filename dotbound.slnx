@@ -1,6 +1,6 @@
 <Solution>
   <Project Path="Application/Application.csproj" />
-  <Project Path="Architecture.Attributes/Architecture.Attributes.csproj" />
+  <Project Path="Dotbound.Attributes/Dotbound.Attributes.csproj" />
   <Project Path="Core/Core.csproj" />
   <Project Path="Infrastructure/Infrastructure.csproj" />
   <Project Path="Mcp/Mcp.csproj" />

@@ -1,4 +1,4 @@
-using Architecture;
+using Dotbound;
 
 [assembly: BoundedContext("Ordering", Subdomain.Core, Vision = "Customers place orders that the business can fulfil.", Namespaces = new[] { "Clean.Domain.Ordering*" })]
 

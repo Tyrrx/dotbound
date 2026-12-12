@@ -14,11 +14,11 @@
           pkgs = nixpkgs.legacyPackages.${system};
           sdk = pkgs.dotnetCorePackages.sdk_11_0;
           common = {
-            pname = "dotnet-architecture-mcp";
+            pname = "dotbound";
             inherit version;
             src = pkgs.lib.fileset.toSource {
               root = ./.;
-              fileset = pkgs.lib.fileset.unions [ ./Architecture.Attributes ./Core ./Application ./Infrastructure ./Mcp ./global.json ./README.md ];
+              fileset = pkgs.lib.fileset.unions [ ./Dotbound.Attributes ./Core ./Application ./Infrastructure ./Mcp ./global.json ./README.md ];
             };
             projectFile = "Mcp/Mcp.csproj";
             nugetDeps = ./deps.json;
@@ -30,13 +30,13 @@
             dotnet-runtime = sdk;
             makeWrapperArgs = [ "--prefix" "PATH" ":" "${sdk}/bin" ];
             executables = [ "Mcp" ];
-            postFixup = "mv $out/bin/Mcp $out/bin/dotnet-architecture-mcp";
-            meta.mainProgram = "dotnet-architecture-mcp";
+            postFixup = "mv $out/bin/Mcp $out/bin/dotbound";
+            meta.mainProgram = "dotbound";
           });
 
           # Portable (RID-less) .NET tool package for nuget.org. The hook's packNupkg would pack per RID.
           nupkg = pkgs.buildDotnetModule (common // {
-            pname = "dotnet-architecture-mcp-nupkg";
+            pname = "dotbound-nupkg";
             buildPhase = ''
               runHook preBuild
               dotnet pack Mcp/Mcp.csproj -c Release --no-restore \

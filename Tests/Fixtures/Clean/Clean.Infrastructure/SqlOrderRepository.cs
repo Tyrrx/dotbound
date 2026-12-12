@@ -1,4 +1,4 @@
-using Architecture;
+using Dotbound;
 using Clean.Domain.Ordering;
 
 namespace Clean.Infrastructure;

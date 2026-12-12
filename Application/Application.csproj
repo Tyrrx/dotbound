@@ -12,6 +12,6 @@
     </ItemGroup>
 
     <ItemGroup>
-        <Using Include="Architecture.Rule" Alias="Rule" />
+        <Using Include="Dotbound.Rule" Alias="Rule" />
     </ItemGroup>
 </Project>

@@ -111,8 +111,8 @@ public class ToolTests
         foreach (var file in Directory.EnumerateFiles(root, AnnotationWriter.AssemblyFile, SearchOption.AllDirectories)) File.Delete(file);
         await Assert.ThrowsAsync<McpException>(() => t.ValidateModel(Ct));   // no layer declared: no model yet
         Assert.Contains("Created", await t.InitMetadata(Ct));
-        Assert.Equal("using Architecture;\n[assembly: Layer(\"Presentation\", 2)]\n[assembly: CompositionRoot]\n", Read(root, "Clean.Api/" + AnnotationWriter.AssemblyFile));
-        Assert.Equal("using Architecture;\n[assembly: Layer(\"Domain\", 0, ForbiddenNamespaces = new[] { \"Microsoft.EntityFrameworkCore*\", \"Microsoft.AspNetCore*\" })]\n",
+        Assert.Equal("using Dotbound;\n[assembly: Layer(\"Presentation\", 2)]\n[assembly: CompositionRoot]\n", Read(root, "Clean.Api/" + AnnotationWriter.AssemblyFile));
+        Assert.Equal("using Dotbound;\n[assembly: Layer(\"Domain\", 0, ForbiddenNamespaces = new[] { \"Microsoft.EntityFrameworkCore*\", \"Microsoft.AspNetCore*\" })]\n",
             Read(root, "Clean.Domain/" + AnnotationWriter.AssemblyFile));
         Assert.True((await t.ValidateModel(Ct)).InSync);
         Assert.False(Directory.Exists(Path.Combine(root, Metadata.Dir)));
@@ -156,7 +156,7 @@ public class ToolTests
         // the context is inferred from the namespace in Clean.Domain; elsewhere it has to be named
         Assert.Contains("[ValueObject]\npublic record Money", Read(root, "Clean.Domain/Ordering.cs"));
         Assert.Contains("[UseCase(\"Ordering\")]\npublic class PlaceOrderHandler", Read(root, "Clean.Application/PlaceOrder.cs"));
-        Assert.Contains("using Architecture;", Read(root, "Clean.Application/PlaceOrder.cs"));
+        Assert.Contains("using Dotbound;", Read(root, "Clean.Application/PlaceOrder.cs"));
         var ordering = (BoundedContext)await t.GetMetadata("Ordering", Ct);
         Assert.Equal((1, 6), (ordering.Aggregates.Length, ordering.Elements.Length));
         Assert.Equal(0, (await t.CheckArchitecture(details: true, ct: Ct)).Violations.Count(v => v.Severity == Severity.Error));
@@ -307,7 +307,7 @@ public class ToolTests
         var (t, _) = await Open("Clean");
         var g = await t.GetDependencyGraph(ct: Ct);
         Assert.Contains(g.Edges, e => e is { From: "Clean.Application", To: "Clean.Domain" });
-        Assert.DoesNotContain(g.Nodes, n => n.Name == "Architecture.Attributes");
+        Assert.DoesNotContain(g.Nodes, n => n.Name == "Dotbound.Attributes");
         Assert.Equal(0, g.Nodes.Single(n => n.Name == "Clean.Domain").Instability);
         Assert.Empty(g.Cycles);
         var d = await t.DescribeTypes("Clean.Domain", ct: Ct);

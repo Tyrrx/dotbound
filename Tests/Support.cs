@@ -49,7 +49,7 @@ public static class Fixture
             if (parts.Any(p => p is "bin" or "obj")) continue;
             Directory.CreateDirectory(Path.GetDirectoryName(Path.Combine(target, rel))!);
             if (file.EndsWith(".csproj"))   // the copy lives in a temp dir: point the attributes reference back at the repo
-                File.WriteAllText(Path.Combine(target, rel), File.ReadAllText(file).Replace("../../../../Architecture.Attributes/", Repo + "/Architecture.Attributes/"));
+                File.WriteAllText(Path.Combine(target, rel), File.ReadAllText(file).Replace("../../../../Dotbound.Attributes/", Repo + "/Dotbound.Attributes/"));
             else File.Copy(file, Path.Combine(target, rel));
         }
         return Path.Combine(target, name + ".slnx");

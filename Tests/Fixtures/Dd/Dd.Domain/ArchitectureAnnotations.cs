@@ -1,2 +1,2 @@
-using Architecture;
+using Dotbound;
 [assembly: Layer("Domain", 0, ForbiddenNamespaces = new[] { "Microsoft.EntityFrameworkCore*", "Microsoft.AspNetCore*" })]

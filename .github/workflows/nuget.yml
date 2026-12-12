@@ -16,7 +16,7 @@ jobs:
       - uses: actions/checkout@v5
       - uses: cachix/install-nix-action@v31
       - run: nix build .#default .#nupkg
-      - run: ./result/bin/dotnet-architecture-mcp --help
+      - run: ./result/bin/dotbound --help
       - id: version
         run: echo "version=$(nix eval --raw .#nupkg.version)" >> "$GITHUB_OUTPUT"
       - run: mkdir dist && cp result-1/*.nupkg dist/

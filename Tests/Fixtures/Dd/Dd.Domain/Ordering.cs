@@ -1,4 +1,4 @@
-using Architecture;
+using Dotbound;
 
 [assembly: BoundedContext("Ordering", Subdomain.Core, Namespaces = new[] { "Dd.Domain.Ordering*" })]
 

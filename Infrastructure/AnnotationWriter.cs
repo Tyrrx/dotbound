@@ -10,7 +10,7 @@ namespace Infrastructure;
 /// <summary>Writes role, layer and [AcceptViolation] attributes into the source with Roslyn, leaving the rest of each file as it was.</summary>
 public sealed class AnnotationWriter : IAnnotationWriter
 {
-    const string Namespace = "Architecture";
+    const string Namespace = "Dotbound";
     public const string AssemblyFile = Metadata.AnnotationsFile;
 
     static readonly HashSet<string> RoleNames = [.. Enum.GetNames<ElementKind>()];

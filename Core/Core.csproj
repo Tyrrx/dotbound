@@ -8,7 +8,7 @@
     </PropertyGroup>
 
     <ItemGroup>
-        <ProjectReference Include="../Architecture.Attributes/Architecture.Attributes.csproj" />
-        <Using Include="Architecture.Rule" Alias="Rule" />
+        <ProjectReference Include="../Dotbound.Attributes/Dotbound.Attributes.csproj" />
+        <Using Include="Dotbound.Rule" Alias="Rule" />
     </ItemGroup>
 </Project>

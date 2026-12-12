@@ -1,4 +1,4 @@
-# dotnet-architecture-mcp
+# Dotbound
 
 An MCP server that lets agents analyze, classify and evolve the architecture of a C# solution using Clean Architecture and DDD rules. Roslyn extracts the facts, the agent makes the judgments, and the judgments are stored as attributes in the code (plus decision records in `.architecture/`) so they can be committed and reviewed.
 
@@ -7,17 +7,17 @@ An MCP server that lets agents analyze, classify and evolve the architecture of 
 As a .NET tool (needs the .NET SDK 11 or newer, which MSBuild uses at runtime):
 ```
 dotnet new tool-manifest                              # once per repository
-dotnet tool install dotnet-architecture-mcp           # pins the version in the manifest
-dotnet tool run dotnet-architecture-mcp check <solution>
-claude mcp add dotnet-arch -- dotnet tool run dotnet-architecture-mcp
+dotnet tool install Dotbound                          # pins the version in the manifest
+dotnet tool run dotbound check <solution>
+claude mcp add dotbound -- dotnet tool run dotbound
 ```
-With Nix, the flake's package (`bin/dotnet-architecture-mcp`) is the same tool; use it as a flake input or with `nix run` (see below).
+With Nix, the flake's package (`bin/dotbound`) is the same tool; use it as a flake input or with `nix run` (see below).
 
 ## Run
 
 ```
 dotnet run --project Mcp                              # MCP server on stdio
-claude mcp add dotnet-arch -- dotnet run --project <repo>/Mcp
+claude mcp add dotbound -- dotnet run --project <repo>/Mcp
 dotnet run --project Mcp -- check <solution> [--fail-on info|warning|error] [--include-baselined]   # CI
 dotnet run --project Mcp -- validate <solution>       # model still matches the code? (hooks)
 dotnet run --project Mcp -- install-build-check <solution>   # every solution build validates the model
@@ -25,8 +25,8 @@ dotnet test --project Tests                           # xunit v3 on Microsoft Te
 ```
 Nix (x86_64/aarch64 Linux; the package bundles the .NET SDK, which MSBuild needs at runtime):
 ```
-nix run <repo> -- check <solution>                    # or: nix build → ./result/bin/dotnet-architecture-mcp
-claude mcp add dotnet-arch -- nix run <repo>
+nix run <repo> -- check <solution>                    # or: nix build → ./result/bin/dotbound
+claude mcp add dotbound -- nix run <repo>
 nix build .#default.fetch-deps && ./result deps.json  # regenerate deps.json after changing NuGet packages
 ```
 Exit codes: 0 clean, 1 a non-baselined violation reaches `--fail-on` (default `error`), 2 no model (no project declares `[assembly: Layer]`), 3 model out of sync. `check` and `validate` take `--format msbuild` to print one canonical MSBuild diagnostic per item (`<file>(<line>): error ARCH-<Rule>: ...`) instead of text.
@@ -49,7 +49,7 @@ To validate even when the agent does not call the server, add a Claude Code Stop
 ### Enforce in the build
 Every agent runs `dotnet build`, so the build is the one check no agent can skip:
 ```
-dotnet-architecture-mcp install-build-check MySolution.slnx
+dotbound install-build-check MySolution.slnx
 ```
 This writes `.architecture/ArchValidate.targets` (owned by the tool; run the command again to upgrade it) and one guarded `<Import>` into `Directory.Solution.targets` next to the solution. It creates that file if needed, keeping a `Directory.Solution.targets` from a parent directory in effect. From then on:
 
@@ -57,12 +57,12 @@ This writes `.architecture/ArchValidate.targets` (owned by the tool; run the com
 - No model (no project declares `[assembly: Layer]`): the check is skipped.
 - `-p:ArchValidate=false` turns it off for one build.
 
-The build finds the tool like this: if a local tool manifest (`.config/dotnet-tools.json`) lists `dotnet-architecture-mcp`, that pinned version runs (`dotnet tool run`; no fallback, so run `dotnet tool restore` after cloning). Otherwise `dotnet-architecture-mcp` from PATH runs, for example from this flake. If neither works, the build fails and says how to install it.
+The build finds the tool like this: if a local tool manifest (`.config/dotnet-tools.json`) lists `dotbound`, that pinned version runs (`dotnet tool run`; no fallback, so run `dotnet tool restore` after cloning). Otherwise `dotbound` from PATH runs, for example from this flake. If neither works, the build fails and says how to install it.
 
 Building a solution with the check inside a Nix derivation: the sandbox has no restored tools and no network. Either pass `dotnetFlags = [ "-p:ArchValidate=false" ];`, or add this flake's package to `nativeBuildInputs` so the tool is on PATH.
 
 ## Where the model lives
-What belongs to a type or project is an attribute in the code, from the `Architecture.Attributes` class library (namespace `Architecture`, netstandard2.0, no dependencies). The attributes are `[Conditional]`, so they are not compiled into your assemblies. The tool reads them from source with Roslyn.
+What belongs to a type or project is an attribute in the code, from the `Dotbound.Attributes` class library (namespace `Dotbound`, netstandard2.0, no dependencies). The attributes are `[Conditional]`, so they are not compiled into your assemblies. The tool reads them from source with Roslyn.
 ```csharp
 [assembly: BoundedContext("Ordering", Subdomain.Core, Vision = "...", Namespaces = new[] { "Shop.Domain.Ordering*" })]
 
@@ -88,7 +88,7 @@ Only what has no place in the code is JSON next to the solution, and both are op
 ```
 Schemas: resource `arch://schema`. Rule catalogue: resource `arch://rules`.
 
-This repo models itself the same way: `Core` (rules and model, no packages) ← `Application` (use cases and ports) ← `Infrastructure` (Roslyn reader and writer, JSON store) and `Mcp` (MCP and CLI adapters, composition root). See the `ArchitectureAnnotations.cs` files and check it with `dotnet run --project Mcp -- check dotnet-architecture-mcp.slnx`.
+This repo models itself the same way: `Core` (rules and model, no packages) ← `Application` (use cases and ports) ← `Infrastructure` (Roslyn reader and writer, JSON store) and `Mcp` (MCP and CLI adapters, composition root). See the `ArchitectureAnnotations.cs` files and check it with `dotnet run --project Mcp -- check dotbound.slnx`.
 
 ## Tools
 | Tool | Purpose |
@@ -124,8 +124,8 @@ The scores are heuristic: one point per satisfied quick-diagnostic row of the `c
 ## Release
 The version is written in one place: `version` in `flake.nix`. To release, bump it and merge to `main`. The `nuget` workflow then builds the package with Nix, pushes it to nuget.org and creates the tag `v<version>` and a GitHub Release with generated notes and the `.nupkg` attached (versions containing `-` become prereleases). Merging without a bump releases nothing.
 
-The workflow needs the repository secret `NUGET_API_KEY`: a nuget.org API key with only the *Push new packages and package versions* scope, limited to the package `dotnet-architecture-mcp`. It is used only by the release job, which runs only on pushes to `main`.
+The workflow needs the repository secret `NUGET_API_KEY`: a nuget.org API key with only the *Push new packages and package versions* scope, limited to the package `Dotbound`. It is used only by the release job, which runs only on pushes to `main`.
 ```
-nix build .#nupkg                                     # ./result/dotnet-architecture-mcp.<version>.nupkg
+nix build .#nupkg                                     # ./result/Dotbound.<version>.nupkg
 ```
 Plain `dotnet pack` does not produce the tool package: `PackAsTool` is set only by the flake, so the default build keeps its apphost.

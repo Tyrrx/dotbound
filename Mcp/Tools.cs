@@ -94,7 +94,7 @@ public static class ArchResources
     public static string Rules() =>
         "| Rule | Source | Check |\n|---|---|---|\n" + string.Join("\n", global::Core.Rules.Catalogue.Select(r => $"| {r.Id} | {r.Source} | {r.Check} |"));
 
-    [McpServerResource(UriTemplate = "arch://schema", Name = "schema", MimeType = "application/json"), Description("JSON Schemas of the optional files under .architecture/. Layers (with forbidden namespaces), composition root, contexts, context relations, roles, glossary and accepted violations are attributes in the code (namespace Architecture).")]
+    [McpServerResource(UriTemplate = "arch://schema", Name = "schema", MimeType = "application/json"), Description("JSON Schemas of the optional files under .architecture/. Layers (with forbidden namespaces), composition root, contexts, context relations, roles, glossary and accepted violations are attributes in the code (namespace Dotbound).")]
     public static string Schema()
     {
         JsonNode S(Type t) => JsonSchemaExporter.GetJsonSchemaAsNode(JsonModelStore.Json, t);
@@ -125,7 +125,7 @@ public static class ArchPrompts
          1. suggest_classification and describe_types for the scope.
          2. Propose bounded contexts (name, subdomain core/supporting/generic, namespaces) and ask the user to confirm; the server only suggests roles, you decide.
          3. Declare each context in the code that owns it: [assembly: BoundedContext("Name", Subdomain.Core, Namespaces = ["My.Domain.Name*"])]
-            (namespace Architecture, package/project Architecture.Attributes). Put [AggregateRoot(Members = ..., Invariants = ..., Events = ..., Repository = typeof(...))]
+            (namespace Dotbound, package/project Dotbound.Attributes). Put [AggregateRoot(Members = ..., Invariants = ..., Events = ..., Repository = typeof(...))]
             on each root and [GlossaryTerm("Term", "meaning")] on the types the language names. Relations between contexts are [assembly: ContextRelation("Using", "Used", ContextPattern.CustomerSupplier)].
          4. set_classification for the remaining types (it writes the role attributes).
          5. validate_model and check_architecture for ModelUnknownReference/ModelUnclassifiedType and the DDD rules; fix what is wrong.
@@ -145,7 +145,7 @@ public static class ArchPrompts
     public const string Instructions = """
                                        This server checks a .NET solution against its architecture model. The model lives next to the code: bounded contexts, roles,
                                        aggregates, glossary terms, layers with their forbidden namespaces, the composition root, context relations and accepted violations
-                                       are attributes (namespace Architecture, e.g. [assembly: BoundedContext(...)], [assembly: Layer("Domain", 0)], [assembly: ContextRelation(...)],
+                                       are attributes (namespace Dotbound, e.g. [assembly: BoundedContext(...)], [assembly: Layer("Domain", 0)], [assembly: ContextRelation(...)],
                                        [AggregateRoot], [ValueObject], [AcceptViolation]); globally disabled rules (optional) and decisions are in .architecture/.
                                        The model must always describe the code. Every tool re-reads changed files; check_architecture, get_dependency_graph, simulate_change,
                                        record_decision and baseline_violations refuse with MODEL OUT OF SYNC while it does not.

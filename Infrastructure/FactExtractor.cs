@@ -85,7 +85,7 @@ public static class FactExtractor
     }
 
     /// <summary>The project defining the architecture attributes is tooling, not part of the analysed architecture.</summary>
-    const string AttributesProject = "Architecture.Attributes";
+    const string AttributesProject = "Dotbound.Attributes";
 
     static readonly Dictionary<string, ElementKind> Roles = Enum.GetValues<ElementKind>().ToDictionary(k => k.ToString());
 
@@ -102,10 +102,10 @@ public static class FactExtractor
         public Annotations ToAnnotations() => new([.. Contexts], [.. Roles], [.. Terms], [.. Accepted], [.. Errors], [.. Layers], [.. CompositionRoots], [.. Relations]);
     }
 
-    /// <summary>Reads one attribute if it is an architecture attribute (namespace <c>Architecture</c>); <paramref name="type"/> is null on the assembly.</summary>
+    /// <summary>Reads one attribute if it is an architecture attribute (namespace <c>Dotbound</c>); <paramref name="type"/> is null on the assembly.</summary>
     static void Read(AttributeData a, INamedTypeSymbol? type, Compilation comp, string project, string root, Found acc)
     {
-        if (a.AttributeClass is not { ContainingNamespace: { Name: "Architecture", ContainingNamespace.IsGlobalNamespace: true } } cls
+        if (a.AttributeClass is not { ContainingNamespace: { Name: "Dotbound", ContainingNamespace.IsGlobalNamespace: true } } cls
             || !cls.Name.EndsWith("Attribute") || a.ApplicationSyntaxReference?.GetSyntax() is not AttributeSyntax syntax) return;
         var name = cls.Name[..^"Attribute".Length];
         var span = syntax.GetLocation().GetLineSpan();

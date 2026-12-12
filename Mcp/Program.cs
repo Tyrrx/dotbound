@@ -1,10 +1,12 @@
 using Application;
 using Infrastructure;
 using Mcp;
+using ModelContextProtocol.Protocol;
 using Microsoft.Build.Locator;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
+using System.Reflection;
 using Spectre.Console.Cli;
 
 // Must run before any Microsoft.CodeAnalysis.Workspaces type is touched.
@@ -22,7 +24,13 @@ builder.Logging.AddConsole(o => o.LogToStandardErrorThreshold = LogLevel.Trace);
 builder.Services
     .AddSingleton<SolutionSession>()
     .AddSingleton(sp => Composition.UseCases(sp.GetRequiredService<SolutionSession>()))
-    .AddMcpServer(o => o.ServerInstructions = ArchPrompts.Instructions)
+    .AddMcpServer(o =>
+    {
+        o.ServerInstructions = ArchPrompts.Instructions;
+        // otherwise the SDK reports the assembly name "Mcp"
+        var version = typeof(Composition).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion ?? "0.0.0";
+        o.ServerInfo = new Implementation { Name = BuildCheck.Command, Version = version.Split('+')[0] };
+    })
     .WithStdioServerTransport()
     .WithRequestFilters(f => f.AddCallToolFilter(ArchTools.ReportErrors))
     .WithToolsFromAssembly(serializerOptions: JsonModelStore.Json)

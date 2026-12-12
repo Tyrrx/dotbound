@@ -175,16 +175,16 @@ public class InstallBuildCheckTests
     {
         var sln = NewSolution();
         Assert.Null(BuildCheck.Install(sln, onPath: () => true).Hint);
-        Assert.Equal("dotnet new tool-manifest\ndotnet tool install dotnet-architecture-mcp", BuildCheck.Install(sln, onPath: () => false).Hint);
+        Assert.Equal("dotnet new tool-manifest\ndotnet tool install Dotbound", BuildCheck.Install(sln, onPath: () => false).Hint);
 
         var manifest = Path.Combine(Dir(sln), ".config", "dotnet-tools.json");
         Directory.CreateDirectory(Path.GetDirectoryName(manifest)!);
         const string other = """{"version":1,"isRoot":true,"tools":{}}""";
         File.WriteAllText(manifest, other);
-        Assert.Equal("dotnet tool install dotnet-architecture-mcp", BuildCheck.Install(sln, onPath: () => false).Hint);
+        Assert.Equal("dotnet tool install Dotbound", BuildCheck.Install(sln, onPath: () => false).Hint);
         Assert.Equal(other, File.ReadAllText(manifest));
 
-        File.WriteAllText(manifest, """{"version":1,"isRoot":true,"tools":{"dotnet-architecture-mcp":{"version":"0.1.0","commands":["dotnet-architecture-mcp"]}}}""");
+        File.WriteAllText(manifest, """{"version":1,"isRoot":true,"tools":{"dotbound":{"version":"0.1.0","commands":["dotbound"]}}}""");
         Assert.Null(BuildCheck.Install(sln, onPath: () => false).Hint);
     }
 }
