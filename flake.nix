@@ -8,7 +8,7 @@
       forAllSystems = f: nixpkgs.lib.genAttrs [ "x86_64-linux" "aarch64-linux" ]
         (system: f nixpkgs.legacyPackages.${system});
       # The only place a version is written. CI tags and releases v<version> from it.
-      version = "0.1.0";
+      version = "0.2.0";
     in {
       packages = forAllSystems (pkgs: {
         default = pkgs.callPackage ./nix/package.nix { inherit version; };
