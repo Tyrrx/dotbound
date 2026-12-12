@@ -1,0 +1,17 @@
+<Project>
+
+    <!-- Package metadata shared by the packed projects (Dotbound, Dotbound.Attributes). Written out because the Nix build has no git history. -->
+    <PropertyGroup>
+        <Authors>David Retzlaff</Authors>
+        <PackageLicenseExpression>MIT</PackageLicenseExpression>
+        <PackageReadmeFile>README.md</PackageReadmeFile>
+        <RepositoryUrl>https://github.com/Tyrrx/dotbound</RepositoryUrl>
+        <PackageProjectUrl>https://github.com/Tyrrx/dotbound</PackageProjectUrl>
+        <PackageTags>mcp;architecture;ddd;clean-architecture;roslyn</PackageTags>
+    </PropertyGroup>
+
+    <ItemGroup>
+        <None Include="$(MSBuildThisFileDirectory)README.md" Pack="true" PackagePath="/" Visible="false" />
+    </ItemGroup>
+
+</Project>

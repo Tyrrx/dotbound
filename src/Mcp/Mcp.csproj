@@ -9,19 +9,12 @@
         <RollForward>Major</RollForward>
     </PropertyGroup>
 
-    <!-- Package metadata. PackAsTool is set only by the flake's nupkg output, so the default publish is unchanged. -->
+    <!-- Package metadata; shared fields are in Directory.Build.props. PackAsTool is set only by the flake's nupkg output, so the default publish is unchanged. -->
     <PropertyGroup>
         <PackageId>Dotbound</PackageId>
         <ToolCommandName>dotbound</ToolCommandName>
         <Description>MCP server and CLI for DDD and Clean Architecture analysis of C# solutions.</Description>
-        <Authors>David Retzlaff</Authors>
-        <PackageLicenseExpression>MIT</PackageLicenseExpression>
-        <PackageReadmeFile>README.md</PackageReadmeFile>
     </PropertyGroup>
-
-    <ItemGroup>
-        <None Include="../../README.md" Pack="true" PackagePath="/" Visible="false" />
-    </ItemGroup>
 
     <ItemGroup>
         <PackageReference Include="ModelContextProtocol" Version="2.2.0" />
