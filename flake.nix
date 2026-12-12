@@ -18,9 +18,9 @@
             inherit version;
             src = pkgs.lib.fileset.toSource {
               root = ./.;
-              fileset = pkgs.lib.fileset.unions [ ./Dotbound.Attributes ./Core ./Application ./Infrastructure ./Mcp ./global.json ./README.md ];
+              fileset = pkgs.lib.fileset.unions [ ./src ./global.json ./README.md ];
             };
-            projectFile = "Mcp/Mcp.csproj";
+            projectFile = "src/Mcp/Mcp.csproj";
             nugetDeps = ./deps.json;
             dotnet-sdk = sdk;
           };
@@ -39,7 +39,7 @@
             pname = "dotbound-nupkg";
             buildPhase = ''
               runHook preBuild
-              dotnet pack Mcp/Mcp.csproj -c Release --no-restore \
+              dotnet pack src/Mcp/Mcp.csproj -c Release --no-restore \
                 -p:PackAsTool=true -p:Version=${version} \
                 -p:ContinuousIntegrationBuild=true -p:Deterministic=true \
                 -o $out

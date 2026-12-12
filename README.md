@@ -43,7 +43,7 @@ While there is drift, `check_architecture`, `get_dependency_graph`, `simulate_ch
 To validate even when the agent does not call the server, add a Claude Code Stop hook (`.claude/settings.json`). Claude Code blocks only on exit code 2 and feeds stderr back to the agent, hence the mapping. Call the built DLL rather than `dotnet run`, which re-checks the build on every call:
 ```json
 { "hooks": { "Stop": [ { "hooks": [ { "type": "command",
-  "command": "dotnet <repo>/Mcp/bin/Release/net11.0/Mcp.dll validate MySolution.slnx >&2 || exit 2" } ] } ] } }
+  "command": "dotnet <repo>/src/Mcp/bin/Release/net11.0/Mcp.dll validate MySolution.slnx >&2 || exit 2" } ] } ] } }
 ```
 
 ### Enforce in the build

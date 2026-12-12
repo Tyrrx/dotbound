@@ -1,8 +1,8 @@
 <Solution>
-  <Project Path="Application/Application.csproj" />
-  <Project Path="Dotbound.Attributes/Dotbound.Attributes.csproj" />
-  <Project Path="Core/Core.csproj" />
-  <Project Path="Infrastructure/Infrastructure.csproj" />
-  <Project Path="Mcp/Mcp.csproj" />
-  <Project Path="Tests/Tests.csproj" />
+  <Project Path="src/Application/Application.csproj" />
+  <Project Path="src/Dotbound.Attributes/Dotbound.Attributes.csproj" />
+  <Project Path="src/Core/Core.csproj" />
+  <Project Path="src/Infrastructure/Infrastructure.csproj" />
+  <Project Path="src/Mcp/Mcp.csproj" />
+  <Project Path="test/Tests/Tests.csproj" />
 </Solution>
