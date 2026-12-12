@@ -6,7 +6,7 @@ Coding agents ignore the "call validate_model after every change" instruction of
 
 ## What Changes
 
-- New solution-level MSBuild target that runs `validate $(SolutionPath)` after `Build` and `Rebuild` and before `VSTest`, and fails the build on drift (exit 3).
+- New solution-level MSBuild target that runs `validate $(SolutionPath)` after `Build` and `Rebuild` and during `dotnet test` (Microsoft.Testing.Platform mode), and fails the build on drift (exit 3).
 - The tool is looked up in two places. If the local tool manifest lists it, `dotnet tool run` is used (pinned version). Otherwise `dotnet-architecture-mcp` from PATH is used, for example the binary from the flake.
 - The target lives in a tool-owned file, `.architecture/ArchValidate.targets`. It is imported from `Directory.Solution.targets` next to the solution. A spike showed that `.slnx` builds import `Directory.Solution.targets` and that single-project builds skip it.
 - New CLI command `install-build-check <solution>`:
@@ -40,7 +40,7 @@ Out of scope:
 - `Mcp/Cli.cs`: new `install-build-check` command, and optionally the `--format msbuild` output.
 - New embedded template for `ArchValidate.targets`.
 - Consumer repos: `Directory.Solution.targets` and `.architecture/ArchValidate.targets` are written.
-- Works with the binary from `nix build` on PATH right away. The dotnet-tool route depends on `publish-nuget`.
+- Works with the binary from `nix build` on PATH. The pinned dotnet-tool route needs a NuGet package of the tool, which is not part of this change.
 - Nix (`CLAUDE.md`): no new NuGet packages, so `deps.json` is unchanged. The flake builds `Mcp/Mcp.csproj` as a single project, so the solution-level target never runs in this repo's Nix build.
 - This repo: disable the check here at first (`ArchValidate=false`) to avoid bootstrapping the tool with itself.
 

@@ -21,8 +21,8 @@ When the build check is installed, building, rebuilding or testing the solution 
 - **THEN** validation runs once
 
 #### Scenario: Testing the solution also validates
-- **GIVEN** the build check is installed
-- **WHEN** the user runs `dotnet test X.slnx`
+- **GIVEN** the build check is installed and `global.json` selects the Microsoft.Testing.Platform runner
+- **WHEN** the user runs `dotnet test --solution X.slnx`
 - **THEN** validation runs once, before the tests run
 - **AND** drift fails the run
 

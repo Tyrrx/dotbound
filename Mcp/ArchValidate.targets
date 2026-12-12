@@ -1,0 +1,36 @@
+<Project>
+  <!--
+    Written by `dotnet-architecture-mcp install-build-check`. Do not edit: run the command again to upgrade.
+    Validates the architecture model after every solution build, rebuild and `dotnet test` (Microsoft.Testing.Platform).
+    Opt out for one build with -p:ArchValidate=false.
+  -->
+  <PropertyGroup>
+    <_ArchToolId>dotnet-architecture-mcp</_ArchToolId>
+    <!-- the nearest tool manifest, looked up like `dotnet tool` does: .config/dotnet-tools.json or dotnet-tools.json -->
+    <_ArchManifestDir>$([MSBuild]::GetDirectoryNameOfFileAbove('$(SolutionDir)', '.config/dotnet-tools.json'))</_ArchManifestDir>
+    <_ArchManifest Condition="'$(_ArchManifestDir)' != ''">$(_ArchManifestDir)/.config/dotnet-tools.json</_ArchManifest>
+    <_ArchManifestDir>$([MSBuild]::GetDirectoryNameOfFileAbove('$(SolutionDir)', 'dotnet-tools.json'))</_ArchManifestDir>
+    <_ArchManifest Condition="'$(_ArchManifest)' == '' and '$(_ArchManifestDir)' != ''">$(_ArchManifestDir)/dotnet-tools.json</_ArchManifest>
+    <_ArchPinned>false</_ArchPinned>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(_ArchManifest)' != ''">
+    <_ArchPinned Condition="$([System.IO.File]::ReadAllText('$(_ArchManifest)').Contains('&quot;$(_ArchToolId)&quot;'))">true</_ArchPinned>
+  </PropertyGroup>
+  <PropertyGroup>
+    <!-- a pinned tool never falls back to PATH: a broken pin must fail, not silently run another version -->
+    <_ArchCommand Condition="'$(_ArchPinned)' == 'true'">dotnet tool run $(_ArchToolId)</_ArchCommand>
+    <_ArchCommand Condition="'$(_ArchPinned)' != 'true'">$(_ArchToolId)</_ArchCommand>
+  </PropertyGroup>
+
+  <Target Name="ArchValidate" AfterTargets="Build;Rebuild;_MTPBuild" Condition="'$(ArchValidate)' != 'false'">
+    <!-- drift is printed as canonical "error ARCH-<Rule>" lines, which Exec logs as one build error each -->
+    <Exec Command="$(_ArchCommand) validate &quot;$(SolutionPath)&quot; --format msbuild" WorkingDirectory="$(SolutionDir)" IgnoreExitCode="true">
+      <Output TaskParameter="ExitCode" PropertyName="_ArchExit" />
+    </Exec>
+    <Message Importance="low" Condition="'$(_ArchExit)' == '2'" Text="Architecture check skipped: no .architecture/architecture.json next to the solution." />
+    <Error Condition="'$(_ArchExit)' != '0' and '$(_ArchExit)' != '2' and '$(_ArchExit)' != '3' and '$(_ArchPinned)' == 'true'"
+           Text="$(_ArchToolId) failed (exit $(_ArchExit)). If the tool is not restored yet, run 'dotnet tool restore'." />
+    <Error Condition="'$(_ArchExit)' != '0' and '$(_ArchExit)' != '2' and '$(_ArchExit)' != '3' and '$(_ArchPinned)' != 'true'"
+           Text="$(_ArchToolId) failed or was not found (exit $(_ArchExit)). Install it as a dotnet tool (dotnet tool install $(_ArchToolId)) or put $(_ArchToolId) on PATH." />
+  </Target>
+</Project>

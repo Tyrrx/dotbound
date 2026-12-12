@@ -8,7 +8,7 @@
   - `.slnx` builds import `Directory.Solution.targets`.
   - Single-project builds skip it.
   - `--no-incremental` runs `Rebuild`, not `Build`.
-  - `dotnet test X.slnx` does **not** run the solution-level `Build`, but it does run `VSTest`.
+  - `dotnet test` does **not** run the solution-level `Build`. In Microsoft.Testing.Platform mode it runs `_MTPBuild` on the solution.
   - `after.X.sln.targets` (sic, for a `.slnx`) is imported as well, but this is undocumented.
 
 ## Goals / Non-Goals
@@ -21,13 +21,14 @@
 **Non-Goals:**
 - Incremental skipping, such as a stamp file over `@(Compile)`. Add it only if the build feels slow.
 - Checking this repository itself during its own build. That avoids bootstrapping the tool with itself; this repo does not run the install command.
-- Microsoft.Testing.Platform `dotnet test` mode. It was not spiked; see Open Questions.
+- `dotnet test` in VSTest mode (obsolete). Only Microsoft.Testing.Platform mode is supported.
 
 ## Decisions
 
-### 1. Hook points: `AfterTargets="Build;Rebuild"` and `BeforeTargets="VSTest"`
+### 1. Hook points: `AfterTargets="Build;Rebuild;_MTPBuild"`
 Verified by spike: each invocation runs the target exactly once.
-- Before `VSTest` rather than after it, so drift fails fast, before the tests spend time.
+- `dotnet test` is supported only in Microsoft.Testing.Platform mode (`global.json` `test.runner`). It runs `_MTPBuild` on the solution, and a failure there stops the run before any test executes.
+- VSTest mode is not supported; it is considered obsolete. It would need `BeforeTargets="VSTest"`.
 - Alternative: a per-project anchor target. Rejected, because it depends on which project is built and runs more than once in multi-project builds.
 
 ### 2. `Directory.Solution.targets` plus an import of a tool-owned file
@@ -80,10 +81,10 @@ Other choices:
 - It is a front-end and file concern and needs no model or Roslyn, so it does **not** load the solution and is not a use case in `Application`.
 - The targets template is an embedded resource in `Mcp`. The tool package ID is a constant.
 
-### 6. Editing `Directory.Solution.targets` with `XDocument`
-- Load it with `LoadOptions.PreserveWhitespace` and save it without reformatting. Comments and layout survive.
-- An existing import is recognised by a `Project` attribute ending in `.architecture/ArchValidate.targets`, ignoring case and slash direction. If it is found, the file is not written at all, so the command stays idempotent.
-- The new `Import` is appended as the last child of `<Project>`.
+### 6. Editing `Directory.Solution.targets`: parse to check, insert as text
+- The file is parsed with `XDocument` only to validate it and to find an existing import. A `Project` attribute ending in `.architecture/ArchValidate.targets` counts as existing, ignoring case and slash direction. If one is found, the file is not written at all, which keeps the command idempotent.
+- The import line is inserted as text before the closing `</Project>`, or `<Project />` is expanded. Every other byte of the user's file is kept, and the import inherits the file's `xmlns`.
+- Alternative: an `XDocument` round-trip with `PreserveWhitespace`. Rejected, because it loses whitespace at document level, for example between the XML declaration, leading comments and the root.
 
 ### 7. Parent chaining only when creating the file
 - When `Directory.Solution.targets` does not exist next to the solution, walk upward to look for one.
@@ -103,9 +104,15 @@ Other choices:
 
 ## Risks / Trade-offs
 
+- [The pinned route (`dotnet tool run` from a manifest) was verified only for its failure case: an unrestored manifest gives the `dotnet tool restore` error] → verify that the pinned tool wins over PATH once a NuGet package of the tool exists.
+
 - [Every solution build pays for a full MSBuildWorkspace load] → opt out with `-p:ArchValidate=false`. Measure on this repo, and add a stamp-file skip later if it hurts.
-- [The VSTest hook depends on how the VSTest-based `dotnet test` works] → it is covered by the spike. The Microsoft.Testing.Platform mode is untested; see Open Questions.
-- [The tool runs on net11, while consumers may use older SDKs through `MSBuildLocator.RegisterDefaults()`] → test the tool once against an SDK 8 or 9 solution before the public release (`publish-nuget`).
+  - Measured on 2026-12-12 with SDK 11.0.100 and the Nix-built tool:
+    - `Shop` fixture (3 projects): a warm, no-change build goes from 0.35 s to 2.0 s.
+    - This repo (6 projects): `validate` alone takes 3.4 s, against a warm no-change build of 0.37 s.
+  - So the cost is a constant per build, dominated by loading the solution. It is acceptable for CI and agent loops. Tight inner loops can use the opt-out, and a stamp-file skip stays the planned mitigation.
+- [`_MTPBuild` is an SDK-internal target name and may be renamed] → the e2e verification runs `dotnet test` in MTP mode. If the name changes, the check silently stops running under `dotnet test`; `dotnet build` still covers it.
+- [The tool runs on net11, while consumers may use older SDKs through `MSBuildLocator.RegisterDefaults()`] → test the tool once against an SDK 8 or 9 solution before a public release.
 - [A stale binary on PATH runs for repos without a manifest] → intended for Nix users, who pin through their flake. Repos that want a version pinned per repo use the manifest, which always wins.
 - [`Exec` canonical-error detection also catches unrelated stdout lines that look like errors] → the tool's stdout in msbuild mode contains only diagnostics. Load diagnostics already go to stderr.
 - [A user deletes the `.architecture/` folder] → the `Exists` guard on the import keeps the build working.
@@ -117,4 +124,3 @@ This is a new opt-in feature. Nothing changes for existing users until they run 
 ## Open Questions
 
 - Does the check work inside a consumer's Nix sandbox with the tool in `nativeBuildInputs`, that is, does MSBuildWorkspace load already-restored projects offline? This affects only the README recommendation, not the design.
-- Does `dotnet test` in Microsoft.Testing.Platform mode (`global.json` `test.runner`) still run `VSTest` at solution level? If not, add a second `BeforeTargets`. That is a one-line change to the template.

@@ -39,14 +39,17 @@ public static class Validate
                 ? "Repair it before doing anything else (attributes in the code, architecture.json via the dotnet-architecture MCP tools):"
                 : "Repair it before doing anything else (attributes in the code, architecture.json via this server's tools):",
         };
-        foreach (var x in fixes.Take(max))
-        {
-            var hint = x.Candidates.FirstOrDefault() is { } c ? $" (candidate: {c.Symbol}, {c.Reason})"
-                : x.Suggestion is { Kind: { } k } ? $" (suggested: {k})" : "";
-            lines.Add($"- {x.RuleId} {x.Problem}{hint} -> " + (x.Tool == EditCode ? $"edit the attribute at {x.At}" : $"call {x.Tool}"));
-        }
+        lines.AddRange(fixes.Take(max).Select(x => $"- {x.RuleId} {Describe(x)}"));
         if (fixes.Count > max) lines.Add($"(+{fixes.Count - max} more: call validate_model)");
         lines.Add(forCli ? "Then run validate again." : "Then retry this call.");
         return string.Join("\n", lines);
+    }
+
+    /// <summary>"problem (hint) -> repair step" for one drift item.</summary>
+    public static string Describe(DriftFix x)
+    {
+        var hint = x.Candidates.FirstOrDefault() is { } c ? $" (candidate: {c.Symbol}, {c.Reason})"
+            : x.Suggestion is { Kind: { } k } ? $" (suggested: {k})" : "";
+        return $"{x.Problem}{hint} -> " + (x.Tool == EditCode ? $"edit the attribute at {x.At}" : $"call {x.Tool}");
     }
 }
