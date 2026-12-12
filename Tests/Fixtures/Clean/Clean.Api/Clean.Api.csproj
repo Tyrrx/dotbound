@@ -1,4 +1,0 @@
-<Project Sdk="Microsoft.NET.Sdk">
-  <PropertyGroup><TargetFramework>net11.0</TargetFramework><ImplicitUsings>enable</ImplicitUsings><Nullable>enable</Nullable></PropertyGroup>
-  <ItemGroup><ProjectReference Include="../Clean.Domain/Clean.Domain.csproj" /><ProjectReference Include="../Clean.Application/Clean.Application.csproj" /><ProjectReference Include="../Clean.Infrastructure/Clean.Infrastructure.csproj" /></ItemGroup>
-</Project>

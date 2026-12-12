@@ -5,30 +5,18 @@
 
   outputs = { self, nixpkgs }:
     let
-      forAllSystems = nixpkgs.lib.genAttrs [ "x86_64-linux" "aarch64-linux" ];
+      forAllSystems = f: nixpkgs.lib.genAttrs [ "x86_64-linux" "aarch64-linux" ]
+        (system: f nixpkgs.legacyPackages.${system});
+      # The only place a version is written. CI tags and releases v<version> from it.
+      version = "0.1.0";
     in {
-      packages = forAllSystems (system:
-        let
-          pkgs = nixpkgs.legacyPackages.${system};
-          sdk = pkgs.dotnetCorePackages.sdk_11_0;
-        in {
-          default = pkgs.buildDotnetModule {
-            pname = "dotnet-architecture-mcp";
-            version = "0.1.0";
-            src = pkgs.lib.fileset.toSource {
-              root = ./.;
-              fileset = pkgs.lib.fileset.unions [ ./Mcp ./global.json ];
-            };
-            projectFile = "Mcp/Mcp.csproj";
-            nugetDeps = ./deps.json;
-            dotnet-sdk = sdk;
-            # MSBuildLocator needs a full SDK at runtime to load solutions
-            dotnet-runtime = sdk;
-            makeWrapperArgs = [ "--prefix" "PATH" ":" "${sdk}/bin" ];
-            executables = [ "Mcp" ];
-            postFixup = "mv $out/bin/Mcp $out/bin/dotnet-architecture-mcp";
-            meta.mainProgram = "dotnet-architecture-mcp";
-          };
-        });
+      packages = forAllSystems (pkgs: {
+        default = pkgs.callPackage ./nix/package.nix { inherit version; };
+        nupkg = pkgs.callPackage ./nix/package.nix { inherit version; nupkg = true; };
+      });
+
+      devShells = forAllSystems (pkgs: {
+        default = pkgs.callPackage ./nix/shell.nix { };
+      });
     };
 }
