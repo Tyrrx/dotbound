@@ -7,13 +7,13 @@ Defines how the architecture tool (MCP server and CLI) is packed as a .NET tool 
 ## Requirements
 
 ### Requirement: Tool is installable as a .NET tool
-The MCP server and CLI SHALL be packed as one .NET tool package with the package ID and command name `dotnet-architecture-mcp`. The same binary serves both front ends: no arguments starts MCP over stdio, and any argument starts the CLI.
+The MCP server and CLI SHALL be packed as one .NET tool package with the package ID `Dotbound` and the command name `dotbound`. The same binary serves both front ends: no arguments starts MCP over stdio, and any argument starts the CLI.
 
 #### Scenario: Local tool install
 - **GIVEN** a repository with a local tool manifest and a feed containing the package
-- **WHEN** the user runs `dotnet tool install dotnet-architecture-mcp`
+- **WHEN** the user runs `dotnet tool install Dotbound`
 - **THEN** the manifest pins the installed version
-- **AND** `dotnet tool run dotnet-architecture-mcp validate X.slnx` gives the same result as the flake's binary of the same version
+- **AND** `dotnet tool run dotbound validate X.slnx` gives the same result as the flake's binary of the same version
 
 #### Scenario: MCP over stdio from the tool
 - **GIVEN** the tool is installed
@@ -37,12 +37,12 @@ The tool SHALL run on its target runtime and on any newer major .NET runtime.
 - **THEN** it starts without a missing-framework error
 
 ### Requirement: The flake builds the release package
-The flake SHALL build the tool package offline. The `version` declared in `flake.nix` SHALL be the only place a version is written, and the package and the binary SHALL both carry it. The flake's binary output SHALL keep providing `bin/dotnet-architecture-mcp`.
+The flake SHALL build the tool package offline. The `version` declared in `flake.nix` SHALL be the only place a version is written, and the package and the binary SHALL both carry it. The flake's binary output SHALL keep providing `bin/dotbound`.
 
 #### Scenario: Nix-built package
 - **GIVEN** `flake.nix` declares version `1.2.0`
 - **WHEN** the flake's package output is built
-- **THEN** it contains `dotnet-architecture-mcp.1.2.0.nupkg`
+- **THEN** it contains `Dotbound.1.2.0.nupkg`
 - **AND** the binary from the default output reports version `1.2.0`
 - **AND** the build needs no network access, git history or impure evaluation
 
@@ -53,7 +53,7 @@ The flake SHALL build the tool package offline. The `version` declared in `flake
 
 #### Scenario: Binary output unchanged
 - **WHEN** `nix build` builds the default output
-- **THEN** `result/bin/dotnet-architecture-mcp` runs the tool
+- **THEN** `result/bin/dotbound` runs the tool
 
 ### Requirement: Package carries public metadata
 The tool package SHALL include a description, authors, a license expression and a README.
@@ -78,7 +78,7 @@ When a push to `main` carries a flake version for which no GitHub Release `v<ver
 #### Scenario: Version bump merged
 - **GIVEN** the `NUGET_API_KEY` secret is set, `flake.nix` declares `1.2.0` and no Release `v1.2.0` exists
 - **WHEN** the bump is pushed to `main`
-- **THEN** `dotnet-architecture-mcp.1.2.0.nupkg` is pushed to nuget.org
+- **THEN** `Dotbound.1.2.0.nupkg` is pushed to nuget.org
 - **AND** tag `v1.2.0` points at that commit
 - **AND** Release `v1.2.0` exists with generated notes and the nupkg attached
 

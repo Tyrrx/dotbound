@@ -59,7 +59,7 @@ Setting the MSBuild property `ArchValidate` to `false` SHALL disable the build c
 - **AND** the build succeeds
 
 ### Requirement: Tool lookup prefers the pinned tool, then PATH
-If a local tool manifest, found from the solution directory upward, lists `dotnet-architecture-mcp`, the build check SHALL run that pinned tool. Otherwise it SHALL run `dotnet-architecture-mcp` from PATH.
+If a local tool manifest, found from the solution directory upward, lists the `dotbound` tool, the build check SHALL run that pinned tool. Otherwise it SHALL run `dotbound` from PATH.
 
 #### Scenario: Tool in the manifest
 - **GIVEN** the manifest lists the tool and it is restored, and a different version is also on PATH
@@ -67,12 +67,12 @@ If a local tool manifest, found from the solution directory upward, lists `dotne
 - **THEN** the manifest's version runs
 
 #### Scenario: Binary on PATH only
-- **GIVEN** no manifest lists the tool and `dotnet-architecture-mcp` is on PATH, for example from the flake
+- **GIVEN** no manifest lists the tool and `dotbound` is on PATH, for example from the flake
 - **WHEN** the user builds the solution
 - **THEN** the binary from PATH runs
 
 ### Requirement: Missing tool fails with a clear message
-When the tool cannot be run, the build SHALL fail with a message that names how to fix it: `dotnet tool restore` when the manifest lists the tool, otherwise installing it as a dotnet tool or putting `dotnet-architecture-mcp` on PATH.
+When the tool cannot be run, the build SHALL fail with a message that names how to fix it: `dotnet tool restore` when the manifest lists the tool, otherwise installing it as a dotnet tool (`dotnet tool install Dotbound`) or putting `dotbound` on PATH.
 
 #### Scenario: Tool in the manifest but not restored
 - **GIVEN** the manifest lists the tool but `dotnet tool restore` has not been run
@@ -84,7 +84,7 @@ When the tool cannot be run, the build SHALL fail with a message that names how 
 - **GIVEN** no manifest lists the tool and it is not on PATH
 - **WHEN** the user builds the solution
 - **THEN** the build fails
-- **AND** the error message names `dotnet tool install` and PATH as remedies
+- **AND** the error message names `dotnet tool install Dotbound` and PATH as remedies
 
 ### Requirement: Drift items as MSBuild diagnostics
 With `--format msbuild`, the `validate` and `check` commands SHALL print each drift item and each violation as one canonical MSBuild diagnostic. Each diagnostic uses the code `ARCH-<Rule>` and the full path and line of the item's file when they are known. The build check SHALL use this format.
@@ -145,10 +145,10 @@ When the install command creates `Directory.Solution.targets` and a `Directory.S
 - **AND** the targets from the parent still run when the solution builds
 
 ### Requirement: Install command reports what it did
-The install command SHALL list every file it created or changed. When the tool is neither listed in a local tool manifest nor on PATH, it SHALL print the `dotnet tool install` command needed. It SHALL NOT install the tool or change the manifest itself.
+The install command SHALL list every file it created or changed. When the tool is neither listed in a local tool manifest nor on PATH, it SHALL print the `dotnet tool install Dotbound` command needed. It SHALL NOT install the tool or change the manifest itself.
 
 #### Scenario: Binary on PATH
-- **GIVEN** no manifest lists the tool but `dotnet-architecture-mcp` is on PATH
+- **GIVEN** no manifest lists the tool but `dotbound` is on PATH
 - **WHEN** the install command runs
 - **THEN** it prints no install hint
 
@@ -156,7 +156,7 @@ The install command SHALL list every file it created or changed. When the tool i
 - **GIVEN** no `.config/dotnet-tools.json` lists the tool and it is not on PATH
 - **WHEN** the install command runs
 - **THEN** it prints the files it wrote
-- **AND** it prints the `dotnet tool install` command for the tool
+- **AND** it prints the `dotnet tool install Dotbound` command
 - **AND** `.config/dotnet-tools.json` is not created or modified
 - **AND** it exits with code 0
 
