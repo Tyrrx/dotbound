@@ -2,6 +2,17 @@
 
 An MCP server that lets agents analyze, classify and evolve the architecture of a C# solution using Clean Architecture and DDD rules. Roslyn extracts the facts, the agent makes the judgments, and the judgments are stored as attributes in the code (plus decision records in `.architecture/`) so they can be committed and reviewed.
 
+## Install
+
+As a .NET tool (needs the .NET SDK 11 or newer, which MSBuild uses at runtime):
+```
+dotnet new tool-manifest                              # once per repository
+dotnet tool install dotnet-architecture-mcp           # pins the version in the manifest
+dotnet tool run dotnet-architecture-mcp check <solution>
+claude mcp add dotnet-arch -- dotnet tool run dotnet-architecture-mcp
+```
+With Nix, the flake's package (`bin/dotnet-architecture-mcp`) is the same tool; use it as a flake input or with `nix run` (see below).
+
 ## Run
 
 ```
@@ -109,3 +120,12 @@ The scores are heuristic: one point per satisfied quick-diagnostic row of the `c
 - `simulate_change` works on the model only; for code changes, edit the code and call `validate_model`.
 - Multi-targeted projects are analyzed for their first target framework only.
 - Type names in metadata are fully qualified without generic arguments.
+
+## Release
+The version is written in one place: `version` in `flake.nix`. To release, bump it and merge to `main`. The `nuget` workflow then builds the package with Nix, pushes it to nuget.org and creates the tag `v<version>` and a GitHub Release with generated notes and the `.nupkg` attached (versions containing `-` become prereleases). Merging without a bump releases nothing.
+
+The workflow needs the repository secret `NUGET_API_KEY`: a nuget.org API key with only the *Push new packages and package versions* scope, limited to the package `dotnet-architecture-mcp`. It is used only by the release job, which runs only on pushes to `main`.
+```
+nix build .#nupkg                                     # ./result/dotnet-architecture-mcp.<version>.nupkg
+```
+Plain `dotnet pack` does not produce the tool package: `PackAsTool` is set only by the flake, so the default build keeps its apphost.
